@@ -575,7 +575,7 @@ export function computeRoomLights(level: Level, entities: Record<string, HassEnt
         range: fill ? 7 : Math.max(l.range, 4),
         color: fill ? l.color.clone().multiplyScalar(1.4) : l.color,
         rects: rectsOf(other),
-        // the opening's width: 0.92 m for a hinged door, the whole width of a sliding glass door or a wall opening
+        // The portal tracks the aperture width (including resized hinged doors), less frame clearance.
         portal: { horizontal: a.horizontal, line: a.line, a0: a.along - (a.half - 0.04), a1: a.along + (a.half - 0.04) },
         power: l.power * 0.5,
       }

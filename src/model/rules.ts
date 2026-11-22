@@ -1,6 +1,6 @@
 import { t } from '@/i18n'
-import { CATALOG, doorWidth, TREE_DEF_H, isSlidingDoor, isWallOpening, SLIDING_DOOR, sizeOf, WINDOW_BOTTOM, windowSize } from './catalog'
-import { behindWall, inRoom, isAperture, isOutdoor, rectsOf, roomAt, wallSnap, WALL_H, WALL_IN, WALL_T } from './geometry'
+import { CATALOG, doorWidth, HINGED_DOOR, TREE_DEF_H, isSlidingDoor, isWallOpening, SLIDING_DOOR, WALL_OPENING, sizeOf, WINDOW_BOTTOM, windowSize } from './catalog'
+import { apertureOf, behindWall, inRoom, isAperture, isOutdoor, rectsOf, roomAt, wallRuns, wallSnap, WALL_H, WALL_IN, WALL_T } from './geometry'
 import { sectionalArm } from './sofa'
 import { wallSides } from './stairs'
 import type { Item, ItemKind, Level, Rect, Room } from './types'
@@ -261,17 +261,19 @@ export function footprints(s: Shape, shrink = 0): Box2[] {
 }
 
 /**
- * A door's passage area: the opening's width (0.92 m), 0.9 m to the side the leaf opens to, 0.35 m to the other side
+ * A hinged door's passage area: its leaf width (rough opening minus 8 cm), scaled swing reach, 0.35 m to the other side
  * (the wall line is at local z = -0.21). No floor or wall item may go there; rugs, ceiling and tabletop items are fine.
  * A sliding glass door and a doorless wall opening have no leaf swinging out: their area is their whole width and 0.5 m on
  * both sides of the wall line.
  */
-export function doorZone(x: number, z: number, rot: number, swing: 'in' | 'out' = 'in', sliding?: { len?: number }): Box2 {
+export function doorZone(x: number, z: number, rot: number, swing: 'in' | 'out' = 'in', sliding?: { len?: number }, hingedWidth = 1): Box2 {
   const c = Math.cos(rot)
   const s = Math.sin(rot)
   // For a door opening outward the area is mirrored at the wall line.
-  const [z0, z1] = sliding ? [-0.21 - 0.5, -0.21 + 0.5] : swing === 'out' ? [-0.21 - 0.9, -0.21 + 0.35] : [-0.21 - 0.35, 0.9]
-  const hw = sliding ? (sliding.len ?? SLIDING_DOOR.def) / 2 - 0.04 : 0.46
+  // Keep the legacy clearance at 1 m, scaling the swept depth with leaf width.
+  const reach = hingedWidth - 0.1
+  const [z0, z1] = sliding ? [-0.21 - 0.5, -0.21 + 0.5] : swing === 'out' ? [-0.21 - reach, -0.21 + 0.35] : [-0.21 - 0.35, reach]
+  const hw = (sliding ? (sliding.len ?? SLIDING_DOOR.def) : hingedWidth) / 2 - 0.04
   const pts = [
     [-hw, z0],
     [hw, z0],
@@ -292,7 +294,7 @@ const FREE_NEAR_DOOR: Layer[] = ['rug', 'top', 'ceiling']
 type Cand = Shape & CameraMountData & { y?: number; swing?: 'in' | 'out' }
 
 /** The passage area of a door item (hinged, sliding or a doorless opening) */
-const zoneOf = (d: Cand) => doorZone(d.x, d.z, d.rot, d.swing, isSlidingDoor(d) || isWallOpening(d) ? { len: doorWidth(d) } : undefined)
+const zoneOf = (d: Cand) => doorZone(d.x, d.z, d.rot, d.swing, isSlidingDoor(d) || isWallOpening(d) ? { len: doorWidth(d) } : undefined, doorWidth(d))
 
 /** Whether this item blocks a door's passage area (the automatic plan moves furniture away from doors). */
 export function blocksDoor(items: Item[], cand: Cand) {
@@ -358,6 +360,14 @@ export function checkItem(level: Level, cand: Cand, ignoreId?: string, onWall = 
     }
   }
   if (!room && !attachedCamera) return { ok: false, reason: t('Drop it inside a room') }
+  // Resized doors cannot overhang a corner or cross into a virtual boundary.
+  // Check the actual aperture, rather than only the furnishing footprint.
+  if (cand.kind === 'door' && cand.len != null) {
+    const range = isWallOpening(cand) ? WALL_OPENING : isSlidingDoor(cand) ? SLIDING_DOOR : HINGED_DOOR
+    if (!Number.isFinite(cand.len) || cand.len < range.min || cand.len > range.max) return { ok: false, reason: t('Invalid door width') }
+    const a=apertureOf(cand as Item)
+    if (!a || !level.rooms.some(r=>wallRuns(r,level.rooms,'walls',true).some(w=>(!w.half||isWallOpening(cand))&&w.horizontal===a.horizontal&&Math.abs(w.line-a.line)<.08&&a.along-a.half>=w.a0+WALL_IN-.005&&a.along+a.half<=w.a1-WALL_IN+.005))) return { ok: false, reason: t('Does not fit on the wall') }
+  }
   // A Christmas tree's len is its height: indoors it must fit under the ceiling (a little room for the star), outdoors it can be tall
   if (room && cand.kind === 'christmasTree' && !isOutdoor(room) && (cand.len ?? TREE_DEF_H) > TREE_INDOOR_MAX + 0.001) return { ok: false, reason: t('Too tall for the ceiling: make it lower or place it outside') }
   const layer = layerOf(cand.kind, cand.y, cand.variant, cand.mount)

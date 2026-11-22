@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import { deviceClass, domainOf, friendlyName, isActive, lightColor, lightLevel, num } from '@/ha/derive'
 import { isSocketEntity, SOCKET_DOMAINS, socketCount } from '@/model/bindings'
 import { isSashSensor, sashesOpen } from '@/model/sashes'
-import { BEAM, consoleModel, OPENING_DOOR_H, OPENING_FULL_H, STRIP_PITCH, STRIP_WALL_Y, stripWidth, WALL_OPENING, WINDOW_BOTTOM, windowSize } from '@/model/catalog'
+import { BEAM, consoleModel, hingedDoorWidth, OPENING_DOOR_H, OPENING_FULL_H, STRIP_PITCH, STRIP_WALL_Y, stripWidth, WALL_OPENING, WINDOW_BOTTOM, windowSize } from '@/model/catalog'
 import { APERTURE_INSET, inRoom, roomAt, WALL_CUT_H, WALL_H, WALL_IN, WALL_INNER_H, wallRuns, HALF_WALL_H, type Side } from '@/model/geometry'
 import { roofView } from '../camera'
 import { activeLevel, useLayout } from '@/model/layoutStore'
@@ -1544,6 +1544,8 @@ function SlidingDoor({ v }: P) {
 }
 
 function HingedDoor({ v }: P) {
+  // The cutout and collision rules use the same rough opening width; keep jamb thickness fixed.
+  const width = hingedDoorWidth(v.opts.len), leafWidth = width - 0.08, half = leafWidth / 2
   // No swing arc (floor plan mark) in walk mode
   const fps = useView((s) => s.fps)
   const root = useRef<THREE.Group>(null)
@@ -1559,23 +1561,23 @@ function HingedDoor({ v }: P) {
   return (
     <group ref={root}>
       <group ref={tall}>
-        <Box size={[0.08, 2.19, 0.24]} position={[-0.5, 1.095, EDGE_Z]} color={C.white} />
-        <Box size={[0.08, 2.19, 0.24]} position={[0.5, 1.095, EDGE_Z]} color={C.white} />
-        <Box size={[1.08, 0.08, 0.24]} position={[0, 2.19, EDGE_Z]} color={C.white} />
+        <Box size={[0.08, 2.19, 0.24]} position={[-width / 2, 1.095, EDGE_Z]} color={C.white} />
+        <Box size={[0.08, 2.19, 0.24]} position={[width / 2, 1.095, EDGE_Z]} color={C.white} />
+        <Box size={[width + 0.08, 0.08, 0.24]} position={[0, 2.19, EDGE_Z]} color={C.white} />
         <Mirror x={v.hingeRight} z={v.swingOut}>
-          <group ref={leaf} position={[-0.46, 0, -0.12]}>
-            <Box size={[0.92, 2.12, 0.045]} position={[0.46, 1.06, 0]} color={C.brand} radius={0.015} />
-            <Box size={[0.66, 0.78, 0.01]} position={[0.46, 1.5, 0.026]} color={C.brandDark} shadow={false} />
-            <Ball r={0.035} position={[0.82, 1.02, 0.05]} color={lockColor} />
+          <group ref={leaf} position={[-half, 0, -0.12]}>
+            <Box size={[leafWidth, 2.12, 0.045]} position={[half, 1.06, 0]} color={C.brand} radius={0.015} />
+            <Box size={[leafWidth - 0.26, 0.78, 0.01]} position={[half, 1.5, 0.026]} color={C.brandDark} shadow={false} />
+            <Ball r={0.035} position={[leafWidth - 0.1, 1.02, 0.05]} color={lockColor} />
           </group>
         </Mirror>
       </group>
       {/* threshold: between the floors of the two rooms */}
-      <Box size={[0.92, 0.012, v.interior ? 0.42 : 0.22]} position={[0, 0.006, EDGE_Z]} color={C.woodFloor} shadow={false} />
+      <Box size={[leafWidth, 0.012, v.interior ? 0.42 : 0.22]} position={[0, 0.006, EDGE_Z]} color={C.woodFloor} shadow={false} />
       <Mirror x={v.hingeRight} z={v.swingOut}>
         {/* Swing arc (floor plan mark): always on interior doors, on all doors in edit mode. */}
-        {(v.interior || v.edit) && !fps && <SwingArc at={[-0.46, 0.012, -0.12]} r={0.9} strong={v.edit} />}
-        {sensedOpen && <Box size={[0.9, 0.01, 0.9]} position={[0, 0.008, 0.4]} material={mat(C.sun, { opacity: 0.25 })} shadow={false} />}
+        {(v.interior || v.edit) && !fps && <SwingArc at={[-half, 0.012, -0.12]} r={leafWidth - 0.02} strong={v.edit} />}
+        {sensedOpen && <Box size={[leafWidth - 0.02, 0.01, leafWidth - 0.02]} position={[0, 0.008, 0.4]} material={mat(C.sun, { opacity: 0.25 })} shadow={false} />}
       </Mirror>
     </group>
   )

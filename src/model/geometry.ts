@@ -1,4 +1,4 @@
-import { CATALOG, garageDoorWidth, isSlidingDoor, isWallOpening, OPENING_DOOR_H, SLIDING_DOOR, sizeOf, WALL_OPENING, WINDOW_BOTTOM, windowSize } from './catalog'
+import { CATALOG, doorWidth, garageDoorWidth, isSlidingDoor, isWallOpening, OPENING_DOOR_H, SLIDING_DOOR, sizeOf, WALL_OPENING, WINDOW_BOTTOM, windowSize } from './catalog'
 import type { Item, Level, Rect, Room, RoomType } from './types'
 
 /*
@@ -382,7 +382,7 @@ export function apertureOf(it: Item) {
   const win = it.kind === 'window'
   const dy = win ? (it.y ?? 0) : 0
   const { w, h } = windowSize(it)
-  // A sliding glass door is as wide as its card says (Item.len); a hinged door is always 1 m. A wall opening has its own
+  // Sliding and hinged doors use Item.len; legacy hinged doors default to 1 m. A wall opening has its own
   // width and height (Item.len2, up to the ceiling: then no wall is left above it).
   const spec = win
     ? { half: w / 2 - 0.02, y0: WINDOW_BOTTOM + dy, y1: WINDOW_BOTTOM + h + dy }
@@ -392,7 +392,7 @@ export function apertureOf(it: Item) {
         ? { half: (it.len ?? WALL_OPENING.def) / 2, y0: 0, y1: Math.min(WALL_H, it.len2 ?? OPENING_DOOR_H) }
         : it.kind === 'garageDoor'
           ? { ...base, half: garageDoorWidth(it) / 2 }
-          : base
+          : it.kind === 'door' ? { ...base, half: doorWidth(it) / 2 } : base
   const fx = Math.sin(it.rot)
   const fz = Math.cos(it.rot)
   if (Math.abs(Math.abs(fz) - 1) < 0.01) return { horizontal: true, line: it.z - Math.sign(fz) * APERTURE_INSET, along: it.x, ...spec }
@@ -405,7 +405,8 @@ function openingRuns(item: Item, rooms: Room[]): WallRun[] {
   const a = apertureOf(item)
   if (!a) return []
   const on = (r: WallRun) => r.horizontal === a.horizontal && Math.abs(r.line - a.line) <= 0.08 && a.along >= r.a0 && a.along <= r.a1
-  return rooms.filter((room) => !isOutdoor(room)).flatMap((room) => wallRuns(room, rooms).filter(on))
+  // Keep neighboring runs separate: resizing must not cross a T-junction.
+  return rooms.filter((room) => !isOutdoor(room)).flatMap((room) => wallRuns(room, rooms, 'walls', true).filter(on))
 }
 
 /** The indoor wall run an opening sits in. */
@@ -416,9 +417,9 @@ export const openingOnHalfWall = (item: Item, rooms: Room[]) => openingRuns(item
 
 /** The widest an opening can be in its wall (its ends stay clear of the corners), rounded down to 5 cm. */
 export function openingMaxWidth(item: Item, rooms: Room[]): number | undefined {
-  const run = openingWallRun(item, rooms)
-  if (!run) return undefined
-  return Math.max(0, Math.floor((run.a1 - run.a0 - 2 * WALL_IN + 1e-6) * 20) / 20)
+  const runs = openingRuns(item, rooms)
+  if (!runs.length) return undefined
+  return Math.max(0, Math.floor((Math.min(...runs.map(run=>run.a1-run.a0)) - 2 * WALL_IN + 1e-6) * 20) / 20)
 }
 
 /** Openings in a wall run. A door in the neighbor room cuts the shared wall too. */

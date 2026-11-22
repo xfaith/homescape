@@ -1159,10 +1159,12 @@ export const labelYOf = (kind: ItemKind, len?: number) => {
     return CATALOG[kind].labelY
 }
 /**
- * Sliding glass door (a door with Item.variant 'sliding', GitHub issue #6): its width is Item.len, set in the card; a hinged
- * door keeps its fixed 1 m.
+ * Sliding glass door (Item.variant 'sliding', GitHub issue #6): its width is Item.len, set in the card.
  */
 export const SLIDING_DOOR = { min: 1.2, max: 3.6, def: 1.8, label: t('Door width') }
+/** Hinged door rough opening width. Missing len preserves legacy 1 m doors. */
+export const HINGED_DOOR = { min: 0.6, max: 1.2, def: 1, label: t('Door width') }
+export const hingedDoorWidth = (len?: number) => typeof len === 'number' && Number.isFinite(len) ? Math.max(HINGED_DOOR.min, Math.min(HINGED_DOOR.max, len)) : HINGED_DOOR.def
 export const isSlidingDoor = (it: { kind: ItemKind; variant?: string }) => it.kind === 'door' && it.variant === 'sliding'
 /**
  * Doorless wall opening (a door with Item.variant 'opening'): a passage cut into the wall, always open, no leaf. Width
@@ -1181,9 +1183,9 @@ export const isWallOpening = (it: { kind: ItemKind; variant?: string }) => it.ki
  */
 export const GARAGE_DOOR = { min: 2.2, max: 5.5, def: 2.4, label: t('Door width') }
 export const garageDoorWidth = (it: { len?: number }) => it.len ?? GARAGE_DOOR.def
-/** Width of a door item (m): set in the card for a sliding glass door or a wall opening, 1 m for a hinged door */
+/** Rough opening width in metres, shared by geometry, rendering and placement. */
 export const doorWidth = (it: { kind: ItemKind; variant?: string; len?: number }) =>
-  isSlidingDoor(it) ? (it.len ?? SLIDING_DOOR.def) : isWallOpening(it) ? (it.len ?? WALL_OPENING.def) : 1
+  isSlidingDoor(it) ? (it.len ?? SLIDING_DOOR.def) : isWallOpening(it) ? (it.len ?? WALL_OPENING.def) : hingedDoorWidth(it.len)
 
 /** Second size (Item.len2): the arm of an L counter (L shapes only), the height of a window */
 export const RESIZABLE2: Partial<Record<ItemKind, { min: number; max: number; label: string; def: number; onlyL?: boolean }>> = {

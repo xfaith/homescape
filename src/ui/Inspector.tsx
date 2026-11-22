@@ -4,7 +4,7 @@ import { canToggle, toggle, turnOffAll } from '@/ha/actions'
 import { friendlyName, isActive, relativeTime, stateLabel } from '@/ha/derive'
 import { useHa } from '@/ha/store'
 import { bindingsOf, boundAnywhere, emitsLight, isBound, ledOf, ledSource } from '@/model/bindings'
-import { BEAM, BODY_COLORS, CATALOG, CONSOLE_LEN, consoleModel, GARAGE_DOOR, isSlidingDoor, isWallOpening, ITEM_PRESETS, OPENING_DOOR_H, OPENING_FULL_H, OPTIONS, RESIZABLE, RESIZABLE2, SLIDING_DOOR, sizeOf, TOP_COLORS, WALL_OPENING } from '@/model/catalog'
+import { BEAM, BODY_COLORS, CATALOG, CONSOLE_LEN, consoleModel, GARAGE_DOOR, HINGED_DOOR, isSlidingDoor, isWallOpening, ITEM_PRESETS, OPENING_DOOR_H, OPENING_FULL_H, OPTIONS, RESIZABLE, RESIZABLE2, SLIDING_DOOR, sizeOf, TOP_COLORS, WALL_OPENING } from '@/model/catalog'
 import { kindFor, modelName, variantFor } from '@/model/generate'
 import { doorSides, isOutdoor, isStreetSurface, rectsOf, openingMaxWidth, openingWallRun, ownsItem, roomArea, roomAt, WALL_IN, wallLengthAt, wallSnap, type Side } from '@/model/geometry'
 import { groupFamily, groupMates, heatingSummary } from '@/model/groups'
@@ -30,6 +30,7 @@ import { regenerateFromHa } from './regenerate'
 import { KIND_ICON } from './kindIcons'
 import { fmt, type RoomStats } from './useHome'
 import { CAMERA_BASE_HEIGHT, CAMERA_SUPPORTS, defaultCameraHeight, type CameraMountSurface } from '@/model/cameraMount'
+import { ReferencePlanControls } from './ReferencePlanControls'
 
 const panel = 'glass pointer-events-auto flex max-h-full flex-col overflow-hidden rounded-2xl'
 /** Card body: a single column that never scrolls sideways (index.css > .panel-body). */
@@ -453,10 +454,10 @@ function tvHeight(item: Item, variant: string) {
 function FurnitureOptions({ item }: { item: Item }) {
   const opt = OPTIONS[item.kind]
   // A wall opening is no wider than the wall it is in (a short half wall leaves less room)
-  const openingMax = useLayout((s) => (isWallOpening(item) ? openingMaxWidth(item, activeLevel(s)?.rooms ?? []) : undefined))
-  const opening = openingMax != null && openingMax > 0 ? { ...WALL_OPENING, min: Math.min(WALL_OPENING.min, openingMax), max: openingMax } : WALL_OPENING
-  // A sliding glass door, a wall opening and a garage door have their own width; a hinged door has none to set
-  const range = item.kind === 'door' ? (isSlidingDoor(item) ? SLIDING_DOOR : isWallOpening(item) ? opening : undefined) : item.kind === 'garageDoor' ? GARAGE_DOOR : RESIZABLE[item.kind]
+  const openingMax = useLayout((s) => (item.kind === 'door' ? openingMaxWidth(item, activeLevel(s)?.rooms ?? []) : undefined))
+  const doorRange = isSlidingDoor(item) ? SLIDING_DOOR : isWallOpening(item) ? WALL_OPENING : HINGED_DOOR
+  // Never exceed either the catalog limit or the available wall span.
+  const range = item.kind === 'door' ? { ...doorRange, max: Math.max(doorRange.min, Math.min(doorRange.max, openingMax ?? doorRange.max)) } : item.kind === 'garageDoor' ? GARAGE_DOOR : RESIZABLE[item.kind]
   const range2 = RESIZABLE2[item.kind]
   const { updateItem, checkpoint } = useLayout.getState()
   if (!opt && !range) return null
@@ -481,10 +482,10 @@ function FurnitureOptions({ item }: { item: Item }) {
       if (w) patch = { ...patch, x: w.x, z: w.z }
     }
     // A wall opening stays within its wall when it gets wider: it slides away from the wall's end
-    if (isWallOpening(item) && patch.len != null) {
+    if (item.kind === 'door' && patch.len != null) {
       const run = openingWallRun(item, level.rooms)
       const max = openingMaxWidth(item, level.rooms)
-      if (!run || max == null || max <= 0) return
+      if (!run || max == null || max < doorRange.min) return
       const width = Math.min(patch.len, max)
       const lo = run.a0 + WALL_IN + width / 2
       const hi = run.a1 - WALL_IN - width / 2
@@ -1982,6 +1983,7 @@ function EditHelp() {
           ))}
         </ol>
         {!empty && <HomeType />}
+        <ReferencePlanControls />
         {empty && hasRegistry && (
           <button type="button" onClick={regenerateFromHa} className="flex items-center justify-center gap-2 rounded-xl border border-line py-2 text-[12.5px] font-semibold text-ink-2 hover:border-brand hover:text-brand">
             <WandSparkles size={15} />

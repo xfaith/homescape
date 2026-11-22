@@ -37,6 +37,7 @@ import { daylight, lightDebug, sunDirection, sunOf, sunStrength, sunWarmth, type
 import { useNight } from './useNight'
 import { Weather } from './Weather'
 import { weatherLight } from './weatherState'
+import { ReferencePlanLayer } from './ReferencePlan'
 
 // Stairwells on upper floors are blocked in the walking grid of people and pets (model/pets.ts, model/stairwell.ts)
 setGridHoles((level) => stairwellsOf(useLayout.getState().layout?.levels ?? [], level).map((w) => w.r))
@@ -574,6 +575,7 @@ function Contents() {
       <Ground night={night} y={groundY} />
       {apartment && <ApartmentFacade />}
       <Levels night={night} />
+      <ReferencePlanLayer />
       <Roofs />
       <RoomHandles />
       <Ghost />
