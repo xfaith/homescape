@@ -1164,6 +1164,8 @@ export const labelYOf = (kind: ItemKind, len?: number) => {
 export const SLIDING_DOOR = { min: 1.2, max: 3.6, def: 1.8, label: t('Door width') }
 /** Hinged door rough opening width. Missing len preserves legacy 1 m doors. */
 export const HINGED_DOOR = { min: 0.6, max: 1.2, def: 1, label: t('Door width') }
+/** Shared wall length needed for a standard 1 m interior door plus corner clearance. */
+export const STANDARD_DOOR_WALL_MIN = 1.3
 export const hingedDoorWidth = (len?: number) => typeof len === 'number' && Number.isFinite(len) ? Math.max(HINGED_DOOR.min, Math.min(HINGED_DOOR.max, len)) : HINGED_DOOR.def
 export const isSlidingDoor = (it: { kind: ItemKind; variant?: string }) => it.kind === 'door' && it.variant === 'sliding'
 /**

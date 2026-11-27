@@ -15,6 +15,7 @@ import {
 } from '@/model/referencePlan'
 
 import { useView } from '@/scene/camera'
+import { useFloorPlanEditor } from '@/model/floorPlanEditor'
 
 export function ReferencePlanControls() {
   const homeId = useLayout(activeHomeId)
@@ -36,9 +37,10 @@ export function ReferencePlanControls() {
   const remove = useReferencePlan((s) => s.remove)
 
   const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState('')
   const [calibrating, setCalibrating] = useState(false)
   const [detecting, setDetecting] = useState(false)
+  const savedDetection = useFloorPlanEditor((s) => Boolean(s.sessions[key]))
 
   if (!levelId) return null
 
@@ -71,10 +73,13 @@ export function ReferencePlanControls() {
           if (!file) return
 
           setBusy(true)
-          setFailed(false)
+          setFailed('')
 
           try {
             await load(key, file)
+            // A replacement image has a different normalized coordinate frame.
+            // Discard its old temporary corrections only after decoding succeeds.
+            useFloorPlanEditor.getState().remove(key)
 
             const current = useLayout.getState()
 
@@ -84,8 +89,8 @@ export function ReferencePlanControls() {
             ) {
               useView.getState().setPlan(true)
             }
-          } catch {
-            setFailed(true)
+          } catch (error) {
+            setFailed(error instanceof Error && error.message ? error.message : t('Unable to load reference image. Use PNG or JPEG under 10 MB.'))
           } finally {
             setBusy(false)
           }
@@ -94,7 +99,7 @@ export function ReferencePlanControls() {
 
       {failed && (
         <p className="text-[11px] text-red-500">
-          {t('Unable to load reference image. Use PNG or JPEG under 10 MB.')}
+          {failed}
         </p>
       )}
 
@@ -155,7 +160,7 @@ export function ReferencePlanControls() {
     onCancel={() => setCalibrating(false)}
   />
 )}
-{!detecting && !calibrating && (
+{!detecting && !savedDetection && !calibrating && (
   <button
     type="button"
     onClick={() => setDetecting(true)}
@@ -166,9 +171,10 @@ export function ReferencePlanControls() {
   </button>
 )}
 
-{detecting && (
+{(detecting || savedDetection) && (
   <FloorPlanDetection
     key={`${key}:${plan.name}:${plan.width}`}
+    sessionKey={key}
     plan={plan}
     onClose={() => setDetecting(false)}
   />
@@ -293,7 +299,10 @@ export function ReferencePlanControls() {
             <button
               type="button"
               className="rounded-lg bg-red-500/10 px-2 py-2 text-[12px] font-semibold text-red-500"
-              onClick={() => remove(key)}
+              onClick={() => {
+                useFloorPlanEditor.getState().remove(key)
+                remove(key)
+              }}
             >
               {t('Remove reference')}
             </button>

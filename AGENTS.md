@@ -1,0 +1,29 @@
+# Homescape development guidance
+
+## Repository safety
+
+- Preserve existing working-tree changes. Never replace local work with upstream files.
+- Do not commit, push, merge or rewrite history unless the user explicitly approves it.
+- Keep Home Assistant access read-only during automated development. A person performs live service-call tests.
+
+## Validation
+
+- Run `npm run typecheck`, `npm run lint`, `npm run i18n:check` and `npm run build` for application changes.
+- Run the focused `check:*` scripts for the affected feature and the aggregate checks when practical.
+- Browser checks expect `npm run dev` on port 5190 unless `HOMESCAPE_URL` is provided.
+
+## Floor-plan architecture
+
+- Reference images and correction sessions are temporary, memory-only state keyed by home and level.
+- Keep detection in `model/floorPlanDetection.ts`, native layout conversion in `model/floorPlanImport.ts`, and presentation in `ui/`.
+- Keep generated-door edits and pre-generation validation in `model/floorPlanReview.ts`; UI controls must not duplicate native placement rules.
+- Store corrections in normalized image coordinates. Viewport fit, pan and zoom must never alter image-to-world geometry.
+- Use `model/floorPlanCoordinates.ts` for image/world/viewport transforms; do not duplicate those formulas in UI code.
+- Generation must consume the corrected mask and room set, protect non-empty levels, and remain one layout-history operation.
+- Preserve narrow doors, adaptive door widths, fixed exterior windows, virtual boundaries and outdoor-boundary classification when changing imports.
+
+## Code style
+
+- Follow `CLAUDE.md`: strict TypeScript, type-only imports, single quotes, no semicolons, and no unrelated formatting.
+- UI text is English source text wrapped in the i18n helpers.
+- Prefer focused components and pure geometry functions over component-local algorithms.

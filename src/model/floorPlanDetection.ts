@@ -1,4 +1,7 @@
 import type { ReferencePlan } from './referencePlan'
+import type { FloorMaterial } from './types'
+
+export type DetectedSpaceType = 'indoor' | 'patio' | 'garden' | 'lawn'
 
 export interface DetectedRoom {
   id: number
@@ -14,11 +17,34 @@ export interface DetectedRoom {
   regionPath: string
   labelX: number
   labelY: number
+  /** User classification for roofless outdoor areas. */
+  spaceType?: DetectedSpaceType
 }
 
-export type BoundaryTool = 'wall' | 'door' | 'window' | 'erase' | 'virtual'
+// Room names are typed in the user's language, so outdoor words cover the app's languages. Word edges use Unicode
+// letters: JavaScript's \b only knows ASCII and would miss "jardín" or "bahçe".
+const words = (list: string) => new RegExp(`(?<![\\p{L}\\p{N}])(${list})(?![\\p{L}\\p{N}])`, 'u')
+const PATIO_WORDS = words('patio|terrace|deck|veranda|porch|balcony|terrasse|balkon|terraza|balcón|porche|terrazza|balcone|terras|varanda|terraço|taras|teras|террас[а-я]*|балкон[а-я]*|テラス|ベランダ|バルコニー|테라스|발코니|베란다|露台|阳台|陽台|बालकनी')
+const LAWN_WORDS = words('lawn|grass|rasen|césped|pelouse|prato|gazon|gramado|relvado|trawnik|çim|çimen|газон|芝生|잔디|草坪|लॉन')
+const GARDEN_WORDS = words('garden|yard|courtyard|backyard|garten|jardín|jardin|giardino|cortile|tuin|jardim|quintal|ogród|podwórze|bahçe|avlu|сад|двор|中庭|庭|정원|마당|花园|花園|院子|बगीचा|आंगन')
+
+export function inferredSpaceType(name = ''): DetectedSpaceType {
+  const value = name.toLocaleLowerCase()
+  if (PATIO_WORDS.test(value)) return 'patio'
+  if (LAWN_WORDS.test(value)) return 'lawn'
+  if (GARDEN_WORDS.test(value)) return 'garden'
+  return 'indoor'
+}
+
+export const detectedSpaceFloor = (space: DetectedSpaceType): FloorMaterial => space === 'patio' ? 'paving' : space === 'garden' || space === 'lawn' ? 'grass' : 'wood'
+
+export type BoundaryTool = 'wall' | 'outdoor' | 'door' | 'opening' | 'window' | 'erase' | 'virtual'
 /** Mask protocol: teal means a logical boundary, not a wall or an aperture. */
 export const VIRTUAL_BOUNDARY_RGB = [20, 184, 166] as const
+/** Yellow is a user-requested native doorless wall opening. */
+export const WALL_OPENING_RGB = [234, 179, 8] as const
+/** Lime marks a physical boundary whose enclosed side defaults to a roofless patio. */
+export const OUTDOOR_BOUNDARY_RGB = [132, 204, 22] as const
 
 // All positions are normalized to the reference image, not the preview size.
 export interface BoundaryEdit {
@@ -48,6 +74,8 @@ export function mergeDetectedRooms(first: DetectedRoom, second: DetectedRoom): D
 export interface DetectionResult {
   rooms: DetectedRoom[]
   wallMask: string
+  /** Enclosed regions left out as too small, too narrow or too irregular (specks under 0.3 m² are not counted) */
+  skippedRegions?: number
 }
 export interface DetectionOptions {
   threshold: number
@@ -980,7 +1008,7 @@ if (options.suppressDetachedObjects) {
   }
 
   // Draw manual corrections AFTER automatic expansion and repairs so an
-  // erase cannot be silently filled again. All three boundary kinds close
+  // erase cannot be silently filled again. Physical boundary kinds close
   // the room-segmentation mask; the classification is retained separately.
   const manual = edits.length ? new Uint8Array(total) : null
   if (manual) {
@@ -994,7 +1022,7 @@ if (options.suppressDetachedObjects) {
       const lengthSquared = dx * dx + dy * dy
       const radius = Math.max(1, Math.min(Math.max(width, height), thicknessM / metersPerPixel / 2))
       // Virtual strokes are flood-fill barriers, but encoded separately from physical walls for import.
-      const kind = edit.tool === 'wall' ? 1 : edit.tool === 'door' ? 2 : edit.tool === 'window' ? 3 : edit.tool === 'virtual' ? 5 : 4
+      const kind = edit.tool === 'wall' ? 1 : edit.tool === 'door' ? 2 : edit.tool === 'window' ? 3 : edit.tool === 'virtual' ? 5 : edit.tool === 'opening' ? 6 : edit.tool === 'outdoor' ? 7 : 4
       for (let y = Math.max(0, Math.floor(Math.min(ay, by) - radius)); y <= Math.min(height - 1, Math.ceil(Math.max(ay, by) + radius)); y++) {
         for (let x = Math.max(0, Math.floor(Math.min(ax, bx) - radius)); x <= Math.min(width - 1, Math.ceil(Math.max(ax, bx) + radius)); x++) {
           const along = lengthSquared ? clamp(((x - ax) * dx + (y - ay) * dy) / lengthSquared) : 0
@@ -1013,6 +1041,7 @@ if (options.suppressDetachedObjects) {
   const queue = new Int32Array(total)
 
   const rooms: DetectedRoom[] = []
+  let skippedRegions = 0
 
   for (let start = 0; start < total; start++) {
     if (visited[start] || expanded[start]) continue
@@ -1026,6 +1055,7 @@ if (options.suppressDetachedObjects) {
     let maxY = 0
 
     let outside = false
+    let outdoorBoundary = false
 
     queue[tail++] = start
     visited[start] = 1
@@ -1066,6 +1096,9 @@ if (options.suppressDetachedObjects) {
       if (x < width - 1) enqueue(index + 1)
       if (y > 0) enqueue(index - width)
       if (y < height - 1) enqueue(index + width)
+      // The exterior background is discarded, so only the enclosed side of a
+      // lime boundary becomes a detected outdoor region.
+      if (manual && [x > 0 ? index - 1 : -1, x < width - 1 ? index + 1 : -1, y > 0 ? index - width : -1, y < height - 1 ? index + width : -1].some(next => next >= 0 && manual[next] === 7)) outdoorBoundary = true
     }
 
     // Exclude the background outside the house.
@@ -1089,9 +1122,10 @@ if (options.suppressDetachedObjects) {
       tail / (roomWidth * roomHeight)
 
     // Reject tiny spaces and narrow wall cavities.
-    if (area < options.minRoomArea) continue
-    if (widthM < 0.6 || depthM < 0.6) continue
-    if (fill < 0.45) continue
+    if (area < options.minRoomArea || widthM < 0.6 || depthM < 0.6 || fill < 0.45) {
+      if (area >= 0.3) skippedRegions++
+      continue
+    }
 
     // Preserve the actual floor region as horizontal runs.
 const indices = queue.slice(0, tail)
@@ -1180,6 +1214,7 @@ rooms.push({
   regionPath,
   labelX: (labelX + 0.5) / width,
   labelY: (labelY + 0.5) / height,
+  ...(outdoorBoundary ? { spaceType: 'patio' as const } : {}),
 })
   }
 
@@ -1231,8 +1266,8 @@ if (wallCtx) {
     const offset = i * 4
 
 const correction = manual?.[i] ?? 0
-if (correction === 1 || correction === 2 || correction === 3 || correction === 5) {
-  const color = correction === 1 ? [239, 68, 68] : correction === 2 ? [249, 115, 22] : correction === 3 ? [59, 130, 246] : VIRTUAL_BOUNDARY_RGB
+if (correction === 1 || correction === 2 || correction === 3 || correction === 5 || correction === 6 || correction === 7) {
+  const color = correction === 1 ? [239, 68, 68] : correction === 2 ? [249, 115, 22] : correction === 3 ? [59, 130, 246] : correction === 6 ? WALL_OPENING_RGB : correction === 7 ? OUTDOOR_BOUNDARY_RGB : VIRTUAL_BOUNDARY_RGB
   wallImage.data[offset] = color[0]
   wallImage.data[offset + 1] = color[1]
   wallImage.data[offset + 2] = color[2]
@@ -1278,5 +1313,6 @@ wallImage.data[offset + 3] = 210
 return {
   rooms: rooms.sort((a, b) => b.area - a.area),
   wallMask,
+  skippedRegions,
 }
 }

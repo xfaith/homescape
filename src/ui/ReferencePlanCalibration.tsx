@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
+import { Focus, Minus, Plus } from 'lucide-react'
 import { t } from '@/i18n'
 import {
   calibratedReferenceWidth,
@@ -19,6 +20,23 @@ export function ReferencePlanCalibration({
 }: Props) {
   const [points, setPoints] = useState<CalibrationPoint[]>([])
   const [distance, setDistance] = useState('')
+  const [zoom, setZoom] = useState(1)
+  const viewport = useRef<HTMLDivElement | null>(null)
+
+  const changeZoom = (requested: number, clientX?: number, clientY?: number) => {
+    const next = Math.max(.5, Math.min(6, requested))
+    const node = viewport.current
+    if (!node || next === zoom) return setZoom(next)
+    const box = node.getBoundingClientRect()
+    const anchorX = clientX == null ? node.clientWidth / 2 : clientX - box.left
+    const anchorY = clientY == null ? node.clientHeight / 2 : clientY - box.top
+    const ratio = next / zoom
+    const left = (node.scrollLeft + anchorX) * ratio - anchorX
+    const top = (node.scrollTop + anchorY) * ratio - anchorY
+    setZoom(next)
+    // Scroll dimensions update after React applies the new scaled width.
+    window.requestAnimationFrame(() => { node.scrollLeft = left; node.scrollTop = top })
+  }
 
   const image = useMemo(
     () => plan.image.toDataURL('image/png'),
@@ -44,10 +62,24 @@ export function ReferencePlanCalibration({
         {t('Select two points with a known distance between them.')}
       </p>
 
+      <div className="flex items-center justify-end gap-1">
+        <button type="button" title={t('Fit to view')} onClick={() => changeZoom(1)} className="rounded border border-line p-1.5"><Focus size={14} /></button>
+        <button type="button" title={t('Zoom out')} onClick={() => changeZoom(zoom / 1.25)} className="rounded border border-line p-1.5"><Minus size={14} /></button>
+        <span className="w-12 text-center text-xs">{Math.round(zoom * 100)}%</span>
+        <button type="button" title={t('Zoom in')} onClick={() => changeZoom(zoom * 1.25)} className="rounded border border-line p-1.5"><Plus size={14} /></button>
+      </div>
+
       <div
-        className="relative overflow-hidden rounded-lg"
-        style={{ cursor: 'crosshair' }}
+        ref={viewport}
+        data-calibration-viewport
+        className="max-h-[60vh] overflow-auto rounded-lg"
+        onWheel={event => {
+          if (!event.ctrlKey && !event.metaKey) return
+          event.preventDefault()
+          changeZoom(zoom * Math.exp(-event.deltaY * .0015), event.clientX, event.clientY)
+        }}
       >
+        <div className="relative" style={{ width: `${zoom * 100}%`, cursor: 'crosshair' }}>
         <img
           src={image}
           alt={t('Reference floor plan')}
@@ -99,7 +131,10 @@ export function ReferencePlanCalibration({
             />
           ))}
         </svg>
+        </div>
       </div>
+
+      <p className="text-xs opacity-70">{t('Use the zoom buttons or Ctrl/Cmd plus the wheel for precise calibration. Scroll to pan while zoomed.')}</p>
 
       <p className="text-xs opacity-70">
         {points.length === 0

@@ -3,6 +3,7 @@ import { APERTURE_INSET, doorSides, rectsOf, sharedEdge, type Side } from './geo
 import { uid } from './ids'
 import { checkItem } from './rules'
 import type { Item, Level, Rect, Room } from './types'
+import { STANDARD_DOOR_WALL_MIN } from './catalog'
 
 /*
  * Interior doors: puts doors between neighbor rooms so that every room can be reached.
@@ -105,8 +106,8 @@ function placeDoor(level: Level, child: Room, parent: Room): Item | null {
   ]) {
     const sh = shared(room, other)
     if (!sh) continue
-    const lo = sh.lo + 0.65
-    const hi = sh.hi - 0.65
+    const lo = sh.lo + STANDARD_DOOR_WALL_MIN / 2
+    const hi = sh.hi - STANDARD_DOOR_WALL_MIN / 2
     if (hi < lo) continue
     for (let k = 0; lo + k * 0.05 <= hi - k * 0.05 + 1e-6; k++) {
       // Front/right end first: the templates mostly put furniture along the back and left walls.

@@ -1,9 +1,12 @@
 import type { ReferencePlan } from './referencePlan'
-import { VIRTUAL_BOUNDARY_RGB, type DetectedRoom } from './floorPlanDetection'
+import { detectedSpaceFloor, inferredSpaceType, VIRTUAL_BOUNDARY_RGB, WALL_OPENING_RGB, type DetectedRoom } from './floorPlanDetection'
 import type { Item, Rect, Room } from './types'
 import { APERTURE_INSET, doorSides, inRoom, WALL_IN, wallRuns } from './geometry'
 import { checkItem } from './rules'
 import { uid } from './ids'
+import { imageToWorld } from './floorPlanCoordinates'
+import { doorWidth, HINGED_DOOR, isSlidingDoor, isWallOpening, SLIDING_DOOR, STANDARD_DOOR_WALL_MIN, WALL_OPENING } from './catalog'
+import { t } from '@/i18n'
 
 export interface FloorPlanImport {
   rooms: Room[]
@@ -12,16 +15,114 @@ export interface FloorPlanImport {
   filteredOpenings?: number
   virtualBoundaries?: number
   unresolvedVirtualBoundary?: boolean
+  openingDiagnostics?: OpeningDiagnostic[]
 }
 export interface OpeningOptions { doors: boolean; windows: boolean; narrowOpenings?: boolean; adaptiveDoorWidths?: boolean; cleanGeometry?: boolean; strictOpenings?: boolean }
+export type OpeningDiagnosticReason = 'accepted' | 'invalid-shape' | 'strict-filter' | 'no-wall' | 'overlap' | 'blocked'
+export interface OpeningDiagnostic {
+  kind: 'door' | 'window' | 'wall-opening'
+  reason: OpeningDiagnosticReason
+  widthM: number
+  thicknessM: number
+  imageX: number
+  imageY: number
+}
+export interface OpeningCandidateCounts { doors: number; windows: number; wallOpenings: number }
+
+type OpeningMaskKind = 0 | 1 | 2 | 3
+
+/** Keep mask color decoding in one place so raw counts and import agree. */
+const openingMaskKind = (data: Uint8ClampedArray, index: number): OpeningMaskKind => {
+  const offset = index * 4
+  if (data[offset + 3] === 0) return 0
+  if (Math.abs(data[offset] - 249) < 4 && Math.abs(data[offset + 1] - 115) < 4) return 1
+  if (Math.abs(data[offset] - 59) < 4 && Math.abs(data[offset + 1] - 130) < 4) return 2
+  return WALL_OPENING_RGB.every((channel, position) => Math.abs(data[offset + position] - channel) < 4) ? 3 : 0
+}
+
+/** Counts colored opening components immediately after detection, before 3D placement validation. */
+export function countOpeningCandidates(mask: ImageData): OpeningCandidateCounts {
+  const { width, height, data } = mask, seen = new Uint8Array(width * height)
+  const counts: OpeningCandidateCounts = { doors: 0, windows: 0, wallOpenings: 0 }
+  for (let i = 0; i < seen.length; i++) {
+    const kind = openingMaskKind(data, i)
+    if (!kind || seen[i]) continue
+    const queue = [i]; seen[i] = 1
+    for (let j = 0; j < queue.length; j++) {
+      const p = queue[j], x = p % width, y = Math.floor(p / width)
+      for (const next of [x ? p - 1 : -1, x < width - 1 ? p + 1 : -1, y ? p - width : -1, y < height - 1 ? p + width : -1]) {
+        if (next >= 0 && !seen[next] && openingMaskKind(data, next) === kind) { seen[next] = 1; queue.push(next) }
+      }
+    }
+    if (queue.length < 4) continue
+    if (kind === 1) counts.doors++
+    else if (kind === 2) counts.windows++
+    else counts.wallOpenings++
+  }
+  return counts
+}
+
+function doorFitsSwing(door: Item, rooms: Room[], swing: 'in' | 'out') {
+  const width = doorWidth(door)
+  const fx = Math.sin(door.rot), fz = Math.cos(door.rot)
+  const room = swing === 'in' ? doorSides(door, rooms).front : doorSides(door, rooms).back
+  if (!room) return false
+  const sign = swing === 'in' ? 1 : -1
+  for (const along of [-width / 2 + .02, 0, width / 2 - .02]) {
+    for (const depth of [.06, width * .45, width - .05]) {
+      if (!inRoom(room, door.x - fx * APERTURE_INSET + fx * depth * sign + Math.cos(door.rot) * along,
+        door.z - fz * APERTURE_INSET + fz * depth * sign - Math.sin(door.rot) * along)) return false
+    }
+  }
+  return true
+}
+
+/**
+ * Resolve hinged-door swings as a group. A greedy first-door-wins choice can
+ * reject a later door at a tight junction even though flipping an earlier door
+ * makes both valid. Existing directions are tried first, then the remaining
+ * in/out combinations; the native placement rules validate the whole group.
+ */
+/** Upper bound on partial assignments tried; beyond it the new door is rejected instead of freezing the page */
+const SWING_SEARCH_BUDGET = 4096
+
+export function fitDoorSwingCombination(rooms: Room[], fixedItems: Item[], doors: Item[]): Item[] | null {
+  const hinged = doors.filter(door => door.kind === 'door' && !isWallOpening(door) && !isSlidingDoor(door))
+  let budget = SWING_SEARCH_BUDGET
+  const choices = hinged.map(door => {
+    const preferred = door.swing ?? 'in'
+    return ([preferred, preferred === 'in' ? 'out' : 'in'] as const).filter(swing => doorFitsSwing(door, rooms, swing))
+  })
+  if (choices.some(choice => !choice.length)) return null
+  const assigned: Item[] = []
+  const search = (index: number): Item[] | null => {
+    if (index < hinged.length) {
+      for (const swing of choices[index]) {
+        if (--budget < 0) return null
+        assigned.push({ ...hinged[index], swing })
+        // Validate each partial assignment. This prunes conflicting branches
+        // before exploring every remaining in/out combination.
+        const trialItems = [...fixedItems, ...assigned]
+        const trialLevel = { id: 'import-preview', name: '', rooms, items: trialItems }
+        const valid = assigned.every(door => checkItem(trialLevel, door, door.id).ok)
+        const result = valid ? search(index + 1) : null
+        if (result) return result
+        assigned.pop()
+      }
+      return null
+    }
+    return assigned.map(door => ({ ...door }))
+  }
+  return search(0)
+}
 
 // Native rooms are orthogonal. Never silently change the reference rotation.
 export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom[], mask: ImageData, options: OpeningOptions | boolean = false): FloorPlanImport {
   const turns = Math.round(plan.rotation / 90)
-  if (Math.abs(plan.rotation - turns * 90) > 0.01) throw new Error('Set reference rotation to a multiple of 90° before generating.')
+  if (Math.abs(plan.rotation - turns * 90) > 0.01) throw new Error(t('Set reference rotation to a multiple of 90° before generating.'))
   const depth = plan.width / plan.aspect
   const enabled: OpeningOptions=typeof options==='boolean'?{doors:options,windows:options}:options
-  if (!(plan.width > 0 && depth > 0)) throw new Error('Invalid reference scale.')
+  if (!(plan.width > 0 && depth > 0 && Number.isFinite(depth))) throw new Error(t('Invalid reference scale.'))
   const nx = Math.min(400, Math.max(1, Math.ceil(plan.width / 0.10)))
   const nz = Math.min(400, Math.max(1, Math.ceil(depth / 0.10)))
   const dx = plan.width / nx, dz = depth / nz
@@ -153,7 +254,7 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
     }
   }
   const angle = turns * Math.PI / 2, cos = Math.round(Math.cos(angle)), sin = Math.round(Math.sin(angle))
-  const world = (x: number, z: number) => ({ x: plan.x + cos*(x-plan.width/2)+sin*(z-depth/2), z: plan.z-sin*(x-plan.width/2)+cos*(z-depth/2) })
+  const world = (x: number, z: number) => imageToWorld(plan, { x: x / plan.width, y: z / depth })
   const rect = (x: number,z: number,w: number,d: number): Rect => {
     const a=world(x*dx,z*dz), b=world((x+w)*dx,(z+d)*dz)
     const r=(v:number)=>Math.round(v*100000)/100000
@@ -178,9 +279,10 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
   const rooms: Room[] = detected.flatMap((r,i)=>{
     const sorted=parts[i].sort((a,b)=>b.w*b.d-a.w*a.d), [main,...extra]=sorted
     if(!main) return []
-    return [{...main,id:uid('room'),name:r.name||`Room ${r.id}`,floor:'wood',...(extra.length?{parts:extra}:{})}]
+    const space = r.spaceType ?? inferredSpaceType(r.name)
+    return [{...main,id:uid('room'),name:r.name||t('Room {n}', { n: r.id }),floor:detectedSpaceFloor(space),...(space!=='indoor'?{type:'garden' as const}:{}),...(extra.length?{parts:extra}:{})}]
   })
-  if(rooms.length!==detected.length) throw new Error('Some detected rooms are too small to convert at this resolution.')
+  if(rooms.length!==detected.length) throw new Error(t('Some detected rooms are too small to convert at this resolution.'))
   // Virtual strokes split the detection flood fill, but native Room.open is
   // neighbor-wide. Only open a pair when EVERY shared run is covered by the
   // teal stroke; never silently remove an unrelated physical partition.
@@ -217,16 +319,20 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
     }
     if(!virtualBoundaries)unresolvedVirtualBoundary=true
   }
-  if(!enabled.doors&&!enabled.windows)return {rooms,items:[],skippedOpenings:0,virtualBoundaries,unresolvedVirtualBoundary}
+  const forcedOpeningPixel=(i:number)=>mask.data[i*4+3]>0&&WALL_OPENING_RGB.every((channel,c)=>Math.abs(mask.data[i*4+c]-channel)<4)
+  let hasForcedOpening=false
+  for(let i=0;i<mask.width*mask.height&&!hasForcedOpening;i++)hasForcedOpening=forcedOpeningPixel(i)
+  if(!enabled.doors&&!enabled.windows&&!hasForcedOpening)return {rooms,items:[],skippedOpenings:0,virtualBoundaries,unresolvedVirtualBoundary}
   // Keep neighbor boundaries separate so openings cannot straddle a junction.
   const walls=rooms.flatMap(r=>wallRuns(r,rooms,'walls',true))
   const items: Item[]=[]
   const level={id:'import-preview',name:'',rooms,items}
   let skippedOpenings=0, filteredOpenings=0
+  const openingDiagnostics: OpeningDiagnostic[]=[]
   // Connected components of the orange and blue overlay. Only attach to a
   // compatible native wall with enough clearance for the actual opening.
   const {width,height,data}=mask, seen=new Uint8Array(width*height)
-  const kind=(i:number)=>data[i*4+3]===0?0:Math.abs(data[i*4]-249)<4&&Math.abs(data[i*4+1]-115)<4?1:Math.abs(data[i*4]-59)<4&&Math.abs(data[i*4+1]-130)<4?2:0
+  const kind=(i:number)=>data[i*4+3]===0?0:Math.abs(data[i*4]-249)<4&&Math.abs(data[i*4+1]-115)<4?1:Math.abs(data[i*4]-59)<4&&Math.abs(data[i*4+1]-130)<4?2:forcedOpeningPixel(i)?3:0
   const placed: {horizontal:boolean;line:number;u:number;width:number}[]=[]
   const components:{k:number;w:number;d:number;x:number;z:number;pixels:number}[]=[]
   for(let i=0;i<seen.length;i++) {
@@ -237,61 +343,110 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
       minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y)
       for(const n of [x>0?p-1:-1,x+1<width?p+1:-1,y>0?p-width:-1,y+1<height?p+width:-1]) if(n>=0&&!seen[n]&&kind(n)===k){seen[n]=1;queue.push(n)}
     }
-    const w=(maxX-minX+1)/width*plan.width,d=(maxY-minY+1)/height*depth,span=Math.max(w,d)
-    if(span<.35 || queue.length<4 || (k===1?!enabled.doors:!enabled.windows))continue
+    const w=(maxX-minX+1)/width*plan.width,d=(maxY-minY+1)/height*depth
+    if(queue.length<4 || (k===1&&!enabled.doors) || (k===2&&!enabled.windows))continue
     components.push({k,w,d,x:(minX+maxX+1)/2/width*plan.width,z:(minY+maxY+1)/2/height*depth,pixels:queue.length})
   }
   // Doors first so glazing cannot consume their required passage clearance.
-  components.sort((a,b)=>a.k-b.k||b.pixels-a.pixels)
-  for(const {k,w,d,x:mx,z:mz} of components) {
-    const span=Math.max(w,d), thickness=Math.min(w,d)
-    if(span<.5 || span/thickness<1.35 || (k===1&&span>1.8)){skippedOpenings++;continue}
-    if(enabled.strictOpenings&&(span/thickness<(k===1?1.5:1.8)||thickness>.65||(k===1&&span<.55)||(k===2&&span<.6))){filteredOpenings++;continue}
-    const p=world(mx,mz)
-    const horizontal=(w>=d)===(Math.abs(cos)===1)
-    // Standard width remains the first choice; smaller hinged doors are tried
-    // before the optional doorless fallback. Width is the actual wall cutout.
-    const narrowWidth=Math.max(.6,Math.min(.9,Math.floor(span*20)/20))
-    const widths=k===1?[{width:1,opening:false},...(enabled.adaptiveDoorWidths?[.9,.8,.7,.6].filter(n=>n<=Math.max(.6,span+.1)).map(width=>({width,opening:false})):[]),...(enabled.narrowOpenings&&span>=.55?[{width:narrowWidth,opening:true}]:[])]:[{width:Math.min(3,Math.max(.5,Math.round(span*20)/20)),opening:false}]
-    let accepted=false, duplicate=false
-    for(const {width:openingWidth,opening:narrow} of widths) {
-    if(accepted||duplicate)break
-    const half=openingWidth/2+WALL_IN+.03
-    const candidates=walls.filter(r=>r.horizontal===horizontal&&!r.half&&(k===1||!r.interior)&&(!narrow||r.interior)&&r.a1-r.a0>=2*half).map(r=>{
-      const along=horizontal?p.x:p.z, across=horizontal?p.z:p.x
-      const u=Math.max(r.a0+half,Math.min(r.a1-half,along))
-      return {r,u,dist:Math.hypot(across-r.line,along-u),shift:Math.abs(along-u)}
-    }).filter(c=>c.dist<=(enabled.strictOpenings?.30:.35)&&c.shift<=(enabled.strictOpenings?.15:.18)).sort((a,b)=>a.dist-b.dist)
-    for(const {r,u} of candidates) {
-      if(placed.some(p=>p.horizontal===horizontal&&Math.abs(p.line-r.line)<.06&&Math.abs(p.u-u)<(p.width+openingWidth)/2+.08)){duplicate=true;continue}
-      const rot=r.side==='back'?0:r.side==='front'?Math.PI:r.side==='left'?Math.PI/2:-Math.PI/2
-      const fx=Math.sin(rot),fz=Math.cos(rot),x=(horizontal?u:r.line)+fx*APERTURE_INSET,z=(horizontal?r.line:u)+fz*APERTURE_INSET
-      const item:Item={id:uid('it'),kind:k===1?'door':'window',x,z,rot,...(k===2?{len:openingWidth,fixed:true}:narrow?{variant:'opening',len:openingWidth}:openingWidth!==1?{len:openingWidth}:{} )}
-      // Infer a safe swing, not the original arc: verify the entire leaf
-      // envelope is inside an actual room, then run native placement checks.
-      if(k===1&&!narrow) {
-        const sides=doorSides(item,rooms)
-        const fits=(swing:'in'|'out')=>{
-          const room=swing==='in'?sides.front:sides.back
-          if(!room)return false
-          const sign=swing==='in'?1:-1
-          for(const along of [-openingWidth/2+.02,0,openingWidth/2-.02])for(const depth of [.06,openingWidth*.45,openingWidth-.05]){
-            if(!inRoom(room,x-fx*APERTURE_INSET+fx*depth*sign+Math.cos(rot)*along,z-fz*APERTURE_INSET+fz*depth*sign-Math.sin(rot)*along))return false
-          }
-          return true
-        }
-        const swing=(['in','out'] as const).find(swing=>fits(swing)&&checkItem(level,{...item,swing}).ok)
-        if(!swing)continue
-        item.swing=swing
-        item.hinge=(u-r.a0<r.a1-u)===(Math.cos(rot)-Math.sin(rot)>0)?'left':'right'
-      }
-      if(!checkItem(level,item).ok)continue
-      placed.push({horizontal,line:r.line,u,width:openingWidth});items.push(item);accepted=true;break
+  components.sort((a,b)=>(a.k===2?1:0)-(b.k===2?1:0)||b.pixels-a.pixels)
+  /** Opening kinds this import can create; each one picks the walls it may go on */
+  type Variant = { width: number; type: 'hinged' | 'sliding' | 'opening' | 'window'; forced?: boolean }
+  const step20 = (n: number) => Math.round(n * 20) / 20
+  const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n))
+  const fitsWall = (variant: Variant, run: (typeof walls)[number]) => {
+    // A user-drawn (yellow) opening may go on any wall, half walls included
+    if (variant.forced) return true
+    switch (variant.type) {
+      case 'window': return !run.half && !run.interior
+      // A door wider than any hinged door is a patio door on the facade, and an open passage inside
+      case 'sliding': return !run.half && !run.interior
+      case 'opening': return !run.half && run.interior
+      case 'hinged': return !run.half
     }
-    }
-    if(!accepted&&!duplicate)skippedOpenings++
   }
-  return {rooms,items,skippedOpenings,filteredOpenings,virtualBoundaries,unresolvedVirtualBoundary}
+
+  for (const { k, w, d, x: mx, z: mz } of components) {
+    const span = Math.max(w, d), thickness = Math.min(w, d)
+    const diagnostic = { kind: (k === 1 ? 'door' : k === 2 ? 'window' : 'wall-opening') as OpeningDiagnostic['kind'], widthM: span, thicknessM: thickness, imageX: mx / plan.width, imageY: mz / depth }
+    if (span < .5 || span / thickness < 1.35 || (k === 1 && span > SLIDING_DOOR.max + .2)) {
+      openingDiagnostics.push({ ...diagnostic, reason: 'invalid-shape' }); skippedOpenings++; continue
+    }
+    if (k !== 3 && enabled.strictOpenings && (span / thickness < (k === 2 ? 1.8 : 1.5) || thickness > .65 || (k !== 2 && span < .55) || (k === 2 && span < .6))) {
+      openingDiagnostics.push({ ...diagnostic, reason: 'strict-filter' }); filteredOpenings++; continue
+    }
+    const p = world(mx, mz)
+    const horizontal = (w >= d) === (Math.abs(cos) === 1)
+    // Standard width remains the first choice for ordinary doors; smaller hinged doors are tried before the optional
+    // doorless fallback. Width is the actual wall cutout.
+    let variants: Variant[]
+    if (k === 3) variants = [{ width: clamp(step20(span), WALL_OPENING.min, WALL_OPENING.max), type: 'opening', forced: true }]
+    else if (k === 2) variants = [{ width: clamp(step20(span), .5, 3), type: 'window' }]
+    else {
+      const wide = span > HINGED_DOOR.max + .1
+      variants = [
+        ...(wide ? [
+          { width: clamp(step20(span), SLIDING_DOOR.min, SLIDING_DOOR.max), type: 'sliding' as const },
+          { width: clamp(step20(span), WALL_OPENING.min, WALL_OPENING.max), type: 'opening' as const },
+        ] : []),
+        { width: 1, type: 'hinged' as const },
+        ...(enabled.adaptiveDoorWidths ? [.9, .8, .7, .6].filter(n => n <= Math.max(.6, span + .1)).map(width => ({ width, type: 'hinged' as const })) : []),
+        ...(enabled.narrowOpenings && span >= .55 ? [{ width: clamp(Math.floor(span * 20) / 20, .6, .9), type: 'opening' as const }] : []),
+      ]
+    }
+    const loose = k === 3 || !enabled.strictOpenings
+    let accepted = false, duplicate = false, foundWall = false
+    for (const variant of variants) {
+      if (accepted || duplicate) break
+      const openingWidth = variant.width
+      const half = openingWidth / 2 + WALL_IN + .03
+      // A standard door needs the standard wall; narrower hinged doors exist precisely for shorter walls
+      const minimumWall = variant.type === 'hinged' ? (openingWidth >= 1 ? Math.max(2 * half, STANDARD_DOOR_WALL_MIN) : 2 * half + .1) : 2 * half
+      const candidates = walls.filter(r => r.horizontal === horizontal && fitsWall(variant, r) && r.a1 - r.a0 >= minimumWall).map(r => {
+        const along = horizontal ? p.x : p.z, across = horizontal ? p.z : p.x
+        const u = Math.max(r.a0 + half, Math.min(r.a1 - half, along))
+        return { r, u, dist: Math.hypot(across - r.line, along - u), shift: Math.abs(along - u) }
+      }).filter(c => c.dist <= (loose ? .35 : .30) && c.shift <= (loose ? .18 : .15)).sort((a, b) => a.dist - b.dist)
+      if (candidates.length) foundWall = true
+      for (const { r, u } of candidates) {
+        if (placed.some(q => q.horizontal === horizontal && Math.abs(q.line - r.line) < .06 && Math.abs(q.u - u) < (q.width + openingWidth) / 2 + .08)) { duplicate = true; continue }
+        const rot = r.side === 'back' ? 0 : r.side === 'front' ? Math.PI : r.side === 'left' ? Math.PI / 2 : -Math.PI / 2
+        const fx = Math.sin(rot), fz = Math.cos(rot)
+        const x = (horizontal ? u : r.line) + fx * APERTURE_INSET, z = (horizontal ? r.line : u) + fz * APERTURE_INSET
+        const shape: Partial<Item> =
+          variant.type === 'window' ? { len: openingWidth, fixed: true }
+          : variant.type === 'opening' ? { variant: 'opening', len: openingWidth }
+          : variant.type === 'sliding' ? { variant: 'sliding', len: openingWidth }
+          : openingWidth !== 1 ? { len: openingWidth } : {}
+        const item: Item = { id: uid('it'), kind: k === 2 ? 'window' : 'door', x, z, rot, ...shape }
+        if (variant.type === 'hinged') {
+          item.hinge = (u - r.a0 < r.a1 - u) === (Math.cos(rot) - Math.sin(rot) > 0) ? 'left' : 'right'
+          // Resolve this door together with the hinged doors near it (in/in, in/out, out/in, out/out at tight
+          // junctions). Doors further away cannot share a swing area, so they stay fixed: searching every door of the
+          // plan grows exponentially with the number of doors.
+          const near = items.filter(e => e.kind === 'door' && !isWallOpening(e) && !isSlidingDoor(e) && Math.hypot(e.x - item.x, e.z - item.z) < 3)
+          const fixedItems = items.filter(e => !near.includes(e))
+          const fitted = fitDoorSwingCombination(rooms, fixedItems, [...near, item])
+          if (!fitted) continue
+          for (const resolved of fitted.slice(0, -1)) {
+            const existing = items.find(entry => entry.id === resolved.id)
+            if (existing) existing.swing = resolved.swing
+          }
+          item.swing = fitted[fitted.length - 1].swing
+        }
+        if (!checkItem(level, item).ok) continue
+        placed.push({ horizontal, line: r.line, u, width: openingWidth })
+        items.push(item)
+        openingDiagnostics.push({ ...diagnostic, widthM: openingWidth, reason: 'accepted' })
+        accepted = true
+        break
+      }
+    }
+    if (!accepted) {
+      openingDiagnostics.push({ ...diagnostic, reason: duplicate ? 'overlap' : foundWall ? 'blocked' : 'no-wall' })
+      if (!duplicate) skippedOpenings++
+    }
+  }
+  return {rooms,items,skippedOpenings,filteredOpenings,virtualBoundaries,unresolvedVirtualBoundary,openingDiagnostics}
 }
 
 export async function readOpeningMask(url: string): Promise<ImageData> {

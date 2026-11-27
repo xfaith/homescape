@@ -25,7 +25,7 @@ Writing rule (everywhere: code, UI text, docs, commits): no em dash or en dash c
 | Topic | Decision |
 | --- | --- |
 | Distribution | A plain web app that also runs inside Home Assistant: as an app (add-ons were renamed Apps in Home Assistant 2026.2) with an ingress panel, or as built files in `/config/www` behind a Webpage dashboard (section 4). |
-| Editing | Directly in 3D (no 2D plan editor). Precision comes from the top-down plan view and 0.25 m / 0.05 m snapping. |
+| Editing | Native rooms and items are edited directly in 3D. Reference-image detection has a dedicated central 2D correction workspace; its normalized image coordinates feed the same native generation pipeline. Precision in 3D comes from the top-down plan view and 0.25 m / 0.05 m snapping. |
 | Test data | A real HA may be read read-only (for example through an MCP server). Never call services, never change settings. |
 | Name | Homescape (package `homescape`). |
 | Visual language | A pastel isometric dollhouse plus its night version. |
@@ -68,6 +68,7 @@ npm run check:weather   # HA weather: rain, snow, storm, fog, wind, clouds, prev
 npm run check:dashboard # Dashboard customization: moving and dragging cards, hiding cards, tiles and rows, favorites, saving, new rooms, sync to HA, reset, phone: 15 checks
 npm run check:apartment # apartment mode: House / Apartment and the building floor, floor names, no roof or roof controls, the street below with the facade, nobody waiting outside, arrivals and the walk inside the entrance, reload, undo: 17 checks
 npm run check:windows   # fixed windows: the Opens / Fixed switch, no hinge or flip on a fixed window, the preset card, undo; sliding doors, double windows, wall openings, garage door width: 38 checks
+npm run check:floor-plan # reference floor plan workspace: coordinates, guards, image header sizes, detection and corrections, keyboard isolation, floor switching, door swings, sliding doors, preview, generation (docs/floor-plan-workspace.md): 61 checks
 npm run check:home      # editing and items: doors, bindings, shaped rooms, resizing, deletion, item settings and models, the L sectional sofa, lights, migrations, people cues, groups, storage protection: 201 checks
 ```
 

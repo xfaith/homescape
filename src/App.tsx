@@ -11,6 +11,7 @@ import type { Item } from '@/model/types'
 import { AlarmBanner } from '@/ui/AlarmBanner'
 import { generateLayout } from '@/model/generate'
 import { activeLevel, useLayout } from '@/model/layoutStore'
+import { floorPlanWorkspaceActive, useFloorPlanEditor } from '@/model/floorPlanEditor'
 import { isApartment } from '@/model/apartment'
 import { usePlacement } from '@/model/placement'
 import { cameraApi, toggleRoof, useView } from '@/scene/camera'
@@ -120,6 +121,8 @@ function useShortcuts() {
       if (isField(e.target)) return
       // In first-person walk FpsControls handles the keys (WASD walks, Esc exits)
       if (useView.getState().fps) return
+      // The 2D floor plan workspace has its own keys (ui/FloorPlanWorkspace.tsx); the hidden 3D editor must not undo, delete or move anything
+      if (floorPlanWorkspaceActive()) return
       const s = useLayout.getState()
 
       if (e.key === 'Alt' || e.key === 'Shift') {
@@ -434,6 +437,7 @@ export default function App() {
   const [welcome, setWelcome] = useState(() => !SITE && askStandalone())
   const [connectOpen, setConnectOpen] = useState(welcome)
   const mode = useLayout((s) => s.mode)
+  const floorPlanWorkspace = useFloorPlanEditor((s) => s.activeWorkspace !== null)
   const dashboard = useView((s) => s.dashboard) && mode === 'view'
   const dash = usePresence(dashboard, 200)
   const fps = useView((s) => s.fps)
@@ -587,7 +591,7 @@ export default function App() {
       <div id="quick-layer" className="pointer-events-none absolute inset-0 z-[40] overflow-hidden">
         <QuickPill />
       </div>
-      {!fps && <PinLayer stats={stats} />}
+      {!fps && !floorPlanWorkspace && <PinLayer stats={stats} />}
       <div className="pointer-events-none absolute inset-0 flex flex-col">
         <TopBar onConnect={() => setConnectOpen(true)} />
         <div className="relative flex-1">
@@ -600,10 +604,10 @@ export default function App() {
             <>
               {!dashboard && (
                 <>
-                  {mode === 'view' ? <KpiTiles totals={totals} /> : <EditToolbar />}
-                  <MapControls />
+                  {!floorPlanWorkspace && (mode === 'view' ? <KpiTiles totals={totals} /> : <EditToolbar />)}
+                  {!floorPlanWorkspace && <MapControls />}
                   <Inspector stats={stats} />
-                  {mode === 'edit' ? <BuildBar /> : <RoomBar stats={stats} />}
+                  {!floorPlanWorkspace && (mode === 'edit' ? <BuildBar /> : <RoomBar stats={stats} />)}
                 </>
               )}
               {/* The dashboard stays briefly while leaving and fades out (index.css > dash-out) */}
@@ -612,8 +616,8 @@ export default function App() {
           )}
         </div>
       </div>
-      {mode === 'edit' && <EmptyHint />}
-      {mode === 'edit' && <MultiBar />}
+      {mode === 'edit' && !floorPlanWorkspace && <EmptyHint />}
+      {mode === 'edit' && !floorPlanWorkspace && <MultiBar />}
       <AlarmBanner />
       <SearchPalette />
       <SyncPrompt />
