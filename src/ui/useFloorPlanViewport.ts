@@ -46,23 +46,42 @@ export function useFloorPlanViewport({ aspect, image, dragPan, onPinch }: Option
   /** A press that becomes a pan once it moves, else it stays a click or tap */
   const pending = useRef<{ id: number; x: number; y: number; slop: number; origin: ViewportTransform } | null>(null)
   const boardHeight = BOARD_WIDTH / positive(aspect)
+  const lastSize = useRef({ width: 0, height: 0 })
 
   const fit = useCallback(() => {
     const node = viewport.current
     if (!node) return
     const box = node.getBoundingClientRect()
-    setSize({ width: box.width, height: box.height })
+    lastSize.current = { width: box.width, height: box.height }
+    setSize(lastSize.current)
     setTransform(fitFloorPlan(box, { width: BOARD_WIDTH, height: boardHeight }, 36))
   }, [boardHeight])
 
   useEffect(() => {
     const node = viewport.current
     if (!node) return
-    const observer = new ResizeObserver(fit)
+    // Observing reports the current size once: fitting then would undo a view that was just set (showArea)
+    const observer = new ResizeObserver(() => {
+      const box = node.getBoundingClientRect()
+      if (box.width !== lastSize.current.width || box.height !== lastSize.current.height) fit()
+    })
     observer.observe(node)
     fit()
     return () => observer.disconnect()
   }, [fit, image])
+
+  /** Centers a part of the image and zooms in on it, with some of its surroundings */
+  const showArea = useCallback((area: { x: number; y: number; width: number; height: number }) => {
+    const node = viewport.current
+    if (!node) return
+    const box = node.getBoundingClientRect()
+    const scale = Math.max(0.05, Math.min(4, (box.width * 0.5) / positive(area.width * BOARD_WIDTH), (box.height * 0.5) / positive(area.height * boardHeight)))
+    setTransform({
+      x: box.width / 2 - (area.x + area.width / 2) * BOARD_WIDTH * scale,
+      y: box.height / 2 - (area.y + area.height / 2) * boardHeight * scale,
+      scale,
+    })
+  }, [boardHeight])
 
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
@@ -191,6 +210,7 @@ export function useFloorPlanViewport({ aspect, image, dragPan, onPinch }: Option
     pinch,
     fit,
     zoomCenter,
+    showArea,
     /** Style of the board element: the image's proportions under the viewport transform */
     boardStyle: { width: BOARD_WIDTH, height: boardHeight, transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`, transformOrigin: 'top left' },
     handlers: {

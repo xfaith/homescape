@@ -1,3 +1,4 @@
+import { currentUnits, formatSize } from '@/model/units'
 import { useFrame, type ThreeEvent } from '@react-three/fiber'
 import { useRef, useState } from 'react'
 import * as THREE from 'three'
@@ -66,12 +67,12 @@ function draftProblem(r: Rect, tool: 'room' | 'part', rooms: Room[]): string | n
   if (tool === 'part') {
     const room = selectedRoom()
     if (!room) return t('First select the room to add the part to.')
-    if (r.w < MIN_PART || r.d < MIN_PART) return t('A part must be at least {size} × {size} m.', { size: MIN_PART })
+    if (r.w < MIN_PART || r.d < MIN_PART) return t('A part must be at least {size}.', { size: formatSize(MIN_PART, MIN_PART, currentUnits()) })
     if (!touchesRoom(r, room)) return t("The part must touch the room: start drawing at the room's edge.")
     if (overlapsRoom(r, rooms, room.id)) return t('Rooms cannot overlap.')
     return null
   }
-  if (r.w < MIN || r.d < MIN) return t('A room must be at least {size} × {size} m.', { size: MIN })
+  if (r.w < MIN || r.d < MIN) return t('A room must be at least {size}.', { size: formatSize(MIN, MIN, currentUnits()) })
   if (overlapsRoom(r, rooms)) return t('Rooms cannot overlap.')
   return null
 }

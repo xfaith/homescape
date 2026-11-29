@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { Eraser, Eye, EyeOff, Focus, Hand, Info, Magnet, MousePointer2, RotateCcw, SquareDashed, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { msg, t } from '@/i18n'
 import { positive, type Point2 } from '@/model/floorPlanCoordinates'
 import type { BoundaryEdit, BoundaryTool, DetectedRoom } from '@/model/floorPlanDetection'
+import type { PlanArea } from '@/model/floorPlanGuide'
 import type { ReferencePlan } from '@/model/referencePlan'
 import { formatThickness, useUnits } from '@/model/units'
 import { useNight } from '@/scene/useNight'
-import { isField, normalizedPoint, useFloorPlanViewport } from './useFloorPlanViewport'
+import { BOARD_WIDTH, isField, normalizedPoint, useFloorPlanViewport } from './useFloorPlanViewport'
 
 const colors: Record<BoundaryTool, string> = {
   wall: '#ef4444', outdoor: '#84cc16', door: '#f97316', opening: '#eab308', window: '#3b82f6', erase: '#ffffff', virtual: '#14b8a6',
@@ -42,6 +43,10 @@ interface Props {
   showWalls: boolean
   canUndo: boolean
   busy?: boolean
+  /** Part of the plan to show and mark; a new object shows it again */
+  focus: { area: PlanArea } | null
+  /** Actions of the selected room, shown next to it */
+  actions: ReactNode
   onTool: (tool: Tool) => void
   onThicknessM: (value: number) => void
   onSnap: (value: boolean) => void
@@ -52,7 +57,9 @@ interface Props {
   onReturn: () => void
 }
 
-export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom, tool, thicknessM, snap, showWalls, canUndo, busy = false, onTool, onThicknessM, onSnap, onShowWalls, onSelectRoom, onBoundary, onUndo, onReturn }: Props) {
+const ACTIONS_WIDTH = 256
+
+export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom, tool, thicknessM, snap, showWalls, canUndo, busy = false, focus, actions, onTool, onThicknessM, onSnap, onShowWalls, onSelectRoom, onBoundary, onUndo, onReturn }: Props) {
   const units = useUnits()
   // Rendered into the body, outside the app element that carries the theme
   const night = useNight()
@@ -68,11 +75,15 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
 
   // View transforms affect presentation only. All edits remain normalized to
   // the source image so fitting, panning and zooming cannot change generation.
-  const { viewport, boardHeight, boardStyle, handlers, panMode, setPanMode, panning, pinch, fit, zoomCenter } = useFloorPlanViewport({
+  const { viewport, boardHeight, boardStyle, handlers, panMode, setPanMode, panning, pinch, fit, zoomCenter, showArea, transform, size } = useFloorPlanViewport({
     aspect: plan.aspect, image: plan.image, dragPan: tool === 'select' ? 'touch' : 'none', onPinch: cancelStroke,
   })
   // The overlay uses the image's own proportions, so room labels and strokes are not stretched on wide or tall plans.
   const yScale = boardHeight / 1000
+
+  useEffect(() => {
+    if (focus) showArea(focus.area)
+  }, [focus, showArea])
 
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
@@ -111,6 +122,13 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
     }
     return { ...edit, to }
   }
+
+  // Room actions sit under the room's label, inside the visible area
+  const room = rooms?.find(entry => entry.id === selectedRoom)
+  const anchor = room && tool === 'select' && !busy ? {
+    left: Math.max(8, Math.min(size.width - ACTIONS_WIDTH - 8, transform.x + room.labelX * BOARD_WIDTH * transform.scale - ACTIONS_WIDTH / 2)),
+    top: Math.max(120, Math.min(size.height - 330, transform.y + room.labelY * boardHeight * transform.scale + 28)),
+  } : null
 
   const drawing = rooms !== null && tool !== 'select' && !panMode
 
@@ -199,6 +217,7 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
                 <text pointerEvents="none" x={room.labelX * 1000} y={room.labelY * boardHeight} textAnchor="middle" dominantBaseline="middle" fontSize={selected ? 30 : 24} fontWeight="bold" fill={selected ? '#4338ca' : outdoor ? '#166534' : '#15803d'} stroke="white" strokeWidth={4} paintOrder="stroke" opacity={dimmed ? 0.25 : 1}>{room.name || t('Room {n}', { n: room.id })}</text>
               </g>
             })}
+            {focus && <rect data-focus-marker pointerEvents="none" x={focus.area.x * BOARD_WIDTH} y={focus.area.y * boardHeight} width={focus.area.width * BOARD_WIDTH} height={focus.area.height * boardHeight} rx={6 / transform.scale} fill="none" stroke="#d97706" strokeWidth={3 / transform.scale} strokeDasharray={`${8 / transform.scale} ${5 / transform.scale}`} />}
             {draft && <line pointerEvents="none" x1={draft.from.x * 1000} y1={draft.from.y * boardHeight} x2={draft.to.x * 1000} y2={draft.to.y * boardHeight} stroke={colors[draft.tool]} strokeWidth={Math.max(2, draft.thicknessM / positive(plan.width) * 1000)} strokeLinecap="round" strokeOpacity={0.85} strokeDasharray={draft.tool === 'erase' ? '8 4' : undefined} />}
           </svg>
         </div>
@@ -207,6 +226,8 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
         {tool === 'outdoor' && <p className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 rounded-full bg-lime-100/95 px-4 py-2 text-xs text-lime-950 shadow">{t('Trace a closed outdoor boundary. The enclosed region defaults to a roofless patio; select it to change it to garden or lawn.')}</p>}
         <p className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-card/90 px-4 py-2 text-xs text-ink-2 shadow">{t('Wheel or pinch to zoom · drag with the hand tool, middle button or Space to pan')}</p>
       </div>
+      {/* On narrow screens the side panel lies over the plan and has the same actions */}
+      {actions && anchor && <div data-room-popover className="absolute z-[5] hidden rounded-xl border border-line bg-card p-3 shadow-xl lg:block" style={{ width: ACTIONS_WIDTH, left: anchor.left, top: anchor.top + 64 }}>{actions}</div>}
     </section>
   )
 }

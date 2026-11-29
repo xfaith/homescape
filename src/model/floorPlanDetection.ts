@@ -19,6 +19,12 @@ export interface DetectedRoom {
   labelY: number
   /** User classification for roofless outdoor areas. */
   spaceType?: DetectedSpaceType
+  /** The user chose the type (an outdoor boundary also sets one, which a new detection may change) */
+  typeSet?: boolean
+  /** Merged rooms: number of path runs of each detected piece, in path order */
+  pieceRuns?: number[]
+  /** A new detection changed this region a lot: the user should check its name and type */
+  unclear?: boolean
 }
 
 // Room names are typed in the user's language, so outdoor words cover the app's languages. Word edges use Unicode
@@ -62,8 +68,9 @@ export function mergeDetectedRooms(first: DetectedRoom, second: DetectedRoom): D
   const width = Math.max(first.x + first.width, second.x + second.width) - x
   const height = Math.max(first.y + first.height, second.y + second.height) - y
   const area = first.area + second.area
+  const pieces = (room: DetectedRoom) => room.pieceRuns ?? [room.regionPath.split('M').length - 1]
   return {
-    ...first, x, y, width, height, area,
+    ...first, name: first.name ?? second.name, pieceRuns: [...pieces(first), ...pieces(second)], x, y, width, height, area,
     widthM: width * first.widthM / first.width,
     depthM: height * first.depthM / first.height,
     confidence: area / (width * first.widthM / first.width * height * first.depthM / first.height),
@@ -76,6 +83,8 @@ export interface DetectionResult {
   wallMask: string
   /** Enclosed regions left out as too small, too narrow or too irregular (specks under 0.3 m² are not counted) */
   skippedRegions?: number
+  /** Their centers (normalized to the image) */
+  skippedAt?: { x: number; y: number }[]
 }
 export interface DetectionOptions {
   threshold: number
@@ -1016,8 +1025,9 @@ if (options.suppressDetachedObjects) {
       const { from, to, thicknessM } = edit
       if (![from.x, from.y, to.x, to.y, thicknessM].every(Number.isFinite) || thicknessM <= 0) continue
       const clamp = (n: number) => Math.max(0, Math.min(1, n))
-      const ax = clamp(from.x) * (width - 1), ay = clamp(from.y) * (height - 1)
-      const bx = clamp(to.x) * (width - 1), by = clamp(to.y) * (height - 1)
+      // Ends may lie outside a cropped image: moving them to its edge would change the stroke's direction
+      const ax = from.x * (width - 1), ay = from.y * (height - 1)
+      const bx = to.x * (width - 1), by = to.y * (height - 1)
       const dx = bx - ax, dy = by - ay
       const lengthSquared = dx * dx + dy * dy
       const radius = Math.max(1, Math.min(Math.max(width, height), thicknessM / metersPerPixel / 2))
@@ -1041,7 +1051,7 @@ if (options.suppressDetachedObjects) {
   const queue = new Int32Array(total)
 
   const rooms: DetectedRoom[] = []
-  let skippedRegions = 0
+  const skippedAt: { x: number; y: number }[] = []
 
   for (let start = 0; start < total; start++) {
     if (visited[start] || expanded[start]) continue
@@ -1123,7 +1133,7 @@ if (options.suppressDetachedObjects) {
 
     // Reject tiny spaces and narrow wall cavities.
     if (area < options.minRoomArea || widthM < 0.6 || depthM < 0.6 || fill < 0.45) {
-      if (area >= 0.3) skippedRegions++
+      if (area >= 0.3) skippedAt.push({ x: (minX + maxX + 1) / 2 / width, y: (minY + maxY + 1) / 2 / height })
       continue
     }
 
@@ -1313,6 +1323,7 @@ wallImage.data[offset + 3] = 210
 return {
   rooms: rooms.sort((a, b) => b.area - a.area),
   wallMask,
-  skippedRegions,
+  skippedRegions: skippedAt.length,
+  skippedAt,
 }
 }

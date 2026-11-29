@@ -5,6 +5,7 @@ import { APERTURE_INSET, doorSides, inRoom, WALL_IN, wallRuns } from './geometry
 import { checkItem } from './rules'
 import { uid } from './ids'
 import { imageToWorld } from './floorPlanCoordinates'
+import { regionRuns } from './floorPlanRegions'
 import { doorWidth, HINGED_DOOR, isSlidingDoor, isWallOpening, SLIDING_DOOR, STANDARD_DOOR_WALL_MIN, WALL_OPENING } from './catalog'
 import { t } from '@/i18n'
 
@@ -129,9 +130,7 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
   const cells = new Int32Array(nx * nz)
   // The detector emits exact scanline rectangles in a normalized SVG coordinate space.
   for (let i = 0; i < detected.length; i++) {
-    const runs = detected[i].regionPath.matchAll(/M([\d.eE+-]+)\s+([\d.eE+-]+)h([\d.eE+-]+)v([\d.eE+-]+)h[\d.eE+-]+Z/g)
-    for (const m of runs) {
-      const [x, y, w, h] = m.slice(1).map(Number)
+    for (const [x, y, w, h] of regionRuns(detected[i].regionPath)) {
       const a = Math.max(0, Math.ceil(x / 1000 * nx - .5)), b = Math.min(nx, Math.ceil((x+w)/1000*nx-.5))
       const c = Math.max(0, Math.ceil(y / 1000 * nz - .5)), d = Math.min(nz, Math.ceil((y+h)/1000*nz-.5))
       for (let z = c; z < d; z++) for (let x = a; x < b; x++) cells[z*nx+x] = i+1

@@ -2,26 +2,60 @@
 
 The 2D workspace is a presentation layer over the existing reference-image detection workflow. It occupies the scene area while detection and generation settings remain in the inspector.
 
+## The guide
+
+`ui/ReferencePlanControls.tsx` leads through four steps (`model/floorPlanGuide.ts`): **Image**, **Scale**, **Detect** and **Review**. The current step and whether its large surface is open are part of the plan (`step`, `open`). The side panel shows the current step's controls only. A step is blocked only while something it needs is missing (a scale, detected rooms). Going back loses nothing: lines and image changes that are not applied yet are kept in `scaleDraft` and `imageDraft`, and steps affected by a change are marked.
+
+1. **Image** (`ui/ReferenceImageEditor.tsx`): crop, quarter turns and straightening by up to 45 degrees. A floor that already has rooms or items is reported here, with "Use a new floor" (`moveToFloor`). Where the image lies under the 3D plan is under Alignment, in quarter turns only, since rooms are generated at right angles.
+2. **Scale**: see below.
+3. **Detect** (`ui/FloorPlanDetectStep.tsx`): the plan type, three simple adjustments (`tuneWalls`, `tuneGaps`, `tuneFurniture`: a few steps around the type's own values) and every setting under Advanced. Changing any of them only marks the result.
+4. **Review** (`ui/FloorPlanReviewStep.tsx`): `reviewTasks` lists unclear rooms, rejected openings, left out regions and unnamed rooms; an entry zooms to its place. Rooms are renamed, classified, merged and excluded on the plan (`ui/FloorPlanRoomActions.tsx`, next to the selected room on wide screens) or in the panel. Excluded rooms can be brought back.
+
 ## State ownership
 
-- `model/referencePlan.ts` owns decoded reference images, their physical placement, where their scale comes from (`scaleSource`) and the measured lines.
+- `model/referencePlan.ts` owns the images, their placement, the scale (`scaleSource`, measured lines) and the guide step.
+- `model/floorPlanImage.ts` owns image changes, `model/floorPlanAffine.ts` the maps they use.
 - `model/floorPlanCalibration.ts` owns the scale math and `applyReferenceScale`, the only way to change a reference's scale.
+- `model/floorPlanEditor.ts` owns the correction sessions, one per home and floor: rooms, exclusions, mask, painted edits, undo steps, tools and generation options. The UI reads and writes this store directly and keeps no second copy.
+- `model/floorPlanGuide.ts` holds the pure changes of a session (`withDetection`, `remembered`, `undone`) and what is outdated.
+- `model/floorPlanRegions.ts` compares and moves detected regions; `model/floorPlanDetection.ts` detects them; `model/floorPlanImport.ts` turns them into native rooms and items.
+- `model/floorPlanProject.ts` is the saved format, `model/floorPlanDrafts.ts` the browser storage.
 - `model/units.ts` owns the meters or feet setting, and the display and reading of lengths.
-- `model/floorPlanEditor.ts` owns temporary per-home/per-level correction sessions: detected rooms, the corrected mask, tools, undo history and generation options.
-- `model/floorPlanDetection.ts` performs raster detection and applies boundary edits.
-- `model/floorPlanImport.ts` converts corrected regions and opening masks into native rooms and items.
-- `ui/FloorPlanWorkspace.tsx` owns only presentation state such as overlay visibility; `ui/ScaleCalibration.tsx` is the calibration surface. Both pan, zoom and pinch through `ui/useFloorPlanViewport.ts`.
-- Correction tools, brush width, snapping and the overlay legend live in that workspace. The inspector keeps detection/generation settings and room details, avoiding duplicate controls.
+- `ui/FloorPlanDetection.tsx` runs detection and shows the surfaces of the last two steps. `ui/FloorPlanWorkspace.tsx`, `ui/ScaleCalibration.tsx` and `ui/ReferenceImageEditor.tsx` are the large surfaces; they share pan, zoom and pinch (`ui/useFloorPlanViewport.ts`).
 
-A session's `workspaceOpen` flag is remembered for when its floor is shown again, but only `activeWorkspace` (set while the panel that owns the workspace is mounted) hides the 3D toolbars and turns off the app's global shortcuts (`App.tsx > useShortcuts`, `floorPlanWorkspaceActive`). Switching floor or home unmounts the panel and releases it, so the 3D editor is never left hidden behind nothing.
+Only `activeWorkspace` (set while a large surface is really on screen) hides the 3D toolbars and turns off the app's global shortcuts (`App.tsx > useShortcuts`, `floorPlanWorkspaceActive`). Switching floor or home unmounts the panel and releases it, so the 3D editor is never left hidden behind nothing. The surfaces are portals in `document.body`, outside the app element that carries the theme, so each sets `data-night` itself.
 
-A new scale remounts the panel. Corrections are normalized, so they stay; `applyReferenceScale` rescales everything in the session that is in metres in the same step (`rescaleSession`: room sizes, painted stroke thickness, undo steps). `detectedScale` records the scale of the last detection, also per undo step. While it differs from the reference's scale the panel asks to detect again, because detection thresholds are in metres. Every uploaded image gets a new `id`, and its old session is removed in the same step, so corrections never reach another image.
+Images are checked before decoding: `imageHeaderSize` reads the PNG or JPEG header, and images over 40 megapixels or 16384 px per side are refused (a small, highly compressed file could otherwise take gigabytes to decode).
 
-Reference images are checked before decoding: `referencePlan.ts > imageHeaderSize` reads the PNG or JPEG header and refuses images over 40 megapixels or 16384 px per side (a small, highly compressed file could otherwise take gigabytes to decode).
+Tests read this state through `window.__homescape.floorPlan()`. They never import the stores: after a hot reload an import can be a second, empty copy.
 
-Reference images and correction sessions are intentionally not persisted. They survive changing inspector content and switching between 2D and 3D during the current page session. Generating the native layout remains the durable operation.
+## Image changes
 
-The large surfaces are portals in `document.body`, outside the app element that carries the theme, so each sets `data-night` itself.
+The uploaded image (`source`) never changes. The working `image` is always drawn from it through one map, `toSource`, so repeated changes lose no quality and "Go back to the whole uploaded image" is exact. Measured lines, painted edits and unapplied lines move through the same map. Points outside a crop are kept, so resetting the crop brings them back, and the detector draws such strokes in their true direction. Rooms are moved on a 1000 x 1000 grid (`remapRooms`), with merged pieces kept apart. Sizes in metres do not change. Undo steps hold masks of the old image, so they are cleared, and the mask is removed: rooms must be detected again before a plan can be generated. `revision` counts image changes, and a detection that was started on another revision is dropped.
+
+## Detecting again
+
+Nothing is replaced until a new detection has succeeded. It is one undo step, which also restores its settings. A detection that throws, or that finds no rooms when there were some, changes nothing and says so. Painted edits are applied again. `carryRoomEdits` brings room names, types the user chose (`typeSet`), merges and exclusions over by common area:
+
+- Every new region is matched with the earlier piece it shares most area with. Below 25% it is new: a name never jumps to an unrelated region.
+- Merges are kept per detected piece (`pieceRuns`), so a wall drawn inside a merged room still splits it. The largest part keeps the name and number.
+- A room whose region changed a lot (common area under half of both together), or that now covers another room the user had edited, is marked `unclear` for the user to check. Names that found no region are listed (`lost`).
+
+"Detect without my corrections" is a separate choice and can be undone. `detectedScale`, `activeOptions` and the mask tell whether the scale, the settings or the image changed since the last detection (`outdatedReasons`). `applyReferenceScale` rescales everything in a session that is in metres (`rescaleSession`).
+
+## Drafts and project files
+
+A floor plan is saved in the browser (IndexedDB `homescape-floor-plans`, one draft per home and floor) 0.8 s after a change, and at once when the tab is hidden. A reload brings back the image, scale, step and corrections with the large surface closed. Undo steps are not saved, and drafts are not synced to Home Assistant. A project file (`.homescape.json`) holds the same data with the image, for backups and other browsers.
+
+**Data safety rules (never relax these; `npm run check:floor-plan`):**
+
+- Nothing is written to a floor's draft before that draft was read. A failed read is not "no draft".
+- Data that cannot be read, or that comes from a newer version, is never overwritten on its own. New work is not saved until the user chooses to replace it, and the old draft then stays as a copy.
+- Each save checks, in the same transaction, that the stored version (`rev`) is the one this tab knows. Otherwise the user chooses between the two versions, and the other one stays as a copy.
+- Data is checked with `readProject` before it is saved too, so nothing is stored that could not be opened again. When you add a field, give it a range that covers every value the app can produce. To change the format, raise `PROJECT_VERSION` and convert older versions when reading.
+- A draft is deleted only when its reference is removed (two clicks). A plan that moves to another floor is stored there before its old draft is deleted. Drafts of removed floors and kept copies are under "Other saved drafts".
+
+Everything that is read back is untrusted: a project file can come from anyone. Every field is checked for type and range, region paths may only contain the detector's own rectangles with a bounded total area, and images must be embedded PNGs whose header size is checked before decoding. The mask is used as an image address, so any other address is refused and opening a file never loads anything from elsewhere.
 
 ## Coordinate invariant
 
@@ -37,10 +71,10 @@ The workspace overlay and the generated preview both use a 1000-unit width and a
 - The hand tool, middle mouse button, right mouse button, or holding Space pans.
 - Tool keys: V select, W wall, O outdoor boundary, D door, G wall opening (gap), N window, B virtual boundary, E erase. Keys are ignored while typing in a field, so the inspector's text inputs keep spaces and their own undo.
 - A click without a drag adds no correction.
-- Detection after Detect rooms or a correction runs after the busy state is painted (`aria-busy` on the workspace); failures are reported in the inspector.
-- Select chooses a detected room; room actions remain in the inspector.
+- Detection after Detect rooms or a correction runs after the busy state is painted (`aria-busy` on the workspace); failures are reported in the side panel.
+- Select chooses a detected room and shows its actions next to it.
 - Wall, door, wall-opening, window, virtual-boundary and erase strokes are passed to the existing detector.
-- Outdoor boundary strokes are physical enclosure edges. A closed lime boundary creates a detected region classified as a roofless patio by default; Room actions can change it to garden or lawn.
+- Outdoor boundary strokes are physical enclosure edges. A closed lime boundary creates a detected region classified as a roofless patio by default; its room actions can change it to garden or lawn.
 - `Ctrl/Cmd+Z` restores the previous correction snapshot.
 - Escape first cancels a stroke in progress, then works like **Return to 3D**, which hides the workspace without clearing its session.
 - Preparing the generated geometry automatically opens a central review surface while leaving generation settings in the inspector. The review surface supports fit, wheel/button zoom and drag-to-pan, and draws each hinged door's selected swing direction.
@@ -65,7 +99,7 @@ Manual wall-opening strokes are encoded separately from detected door candidates
 
 ## Detection diagnostics
 
-Regions the detector drops as too small, too narrow or too irregular (fill under 45% of their box) are counted (`DetectionResult.skippedRegions`, specks under 0.3 m² excluded) and the inspector suggests lowering Minimum room area or splitting them with a virtual boundary.
+Regions the detector drops as too small, too narrow or too irregular (fill under 45% of their box) are counted with their centers (`DetectionResult.skippedRegions`, `skippedAt`, specks under 0.3 m² excluded); Review shows where they are and Detect suggests lowering Minimum room area or splitting them with a virtual boundary.
 
 The inspector reports raw door, window and manual wall-opening component counts immediately after detection. The generated preview records an outcome for every enabled candidate. Rejected and filtered candidates are marked on the plan and list their image-relative location, measured size, and one of these causes: invalid shape/size, strict ambiguity filtering, no compatible generated wall, overlap with an accepted opening, or native clearance/door-swing failure.
 
@@ -86,7 +120,7 @@ Calibration opens on the large surface (a portal above the phone sheet) and take
 - With three or more lines, the one line whose removal makes the others agree is pointed out.
 - When horizontal and vertical lines agree among themselves but differ from each other by 3 to 25%, the image is probably stretched. "Correct image and apply" redraws it with the right proportions (`reshapeImage`) because the detector uses one metres-per-pixel value for both directions. Normalized points stay valid. A larger difference is treated as a wrong length.
 - When the scale cannot be applied, the reason is shown next to the disabled button.
-- Escape drops the line being drawn, leaves drawing or clears the selection, and closes calibration only when nothing changed. Cancel discards. While calibrating, the detection panel is hidden but stays mounted (`suspended`), so cancelling keeps a reviewed preview.
+- Escape drops the line being drawn, leaves drawing or clears the selection, and closes calibration only when nothing changed. Cancel discards. Lines that are not applied are kept while another step is open.
 
 ## Units
 
@@ -94,4 +128,4 @@ Everything is stored, computed and exported in metres; only display and typing c
 
 `parseLength` reads `12' 6"`, `12'-6 1/2"`, `12ft 6in`, `12.5 ft`, `150 in`, `3.81 m`, `381 cm` and `3,81`. A typed unit wins; a bare number is metres or decimal feet. Anything unclear is refused rather than guessed. `LengthField` shows the value in the other unit, so a wrong unit is easy to spot. Feet and inches are rounded to half an inch for display only, and a field that was not edited never writes its rounded text back.
 
-Units cover the floor plan tools so far. Room labels, the build bar and item cards still show metres.
+Units apply to the whole app. The choice is in the language menu, the Scale step and the calibration surface. Components call `useUnits()`; texts made elsewhere use `currentUnits()`, and catalog texts with a size are getters so they follow a change. Never write a unit into a text: pass a formatted value as a placeholder. Snapping and sliders keep their metric steps. Tests that type bare numbers set `homescape-units` first, since a US browser reads them as feet.

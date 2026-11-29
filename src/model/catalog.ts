@@ -1,4 +1,5 @@
-import { formatNumber, t, tc, tn } from '@/i18n'
+import { currentUnits, formatCardSize, formatLength } from './units'
+import { t, tc, tn } from '@/i18n'
 import type { Item, ItemKind } from './types'
 
 /**
@@ -1010,7 +1011,9 @@ export const OPTIONS: Partial<
       ['ground', t('Planted')],
     ],
     variantDef: 'pot',
-    note: t('Bind the smart plug (switch) or light that powers the tree: the lights twinkle and the star glows while it is on. Set its height below; indoors it must fit under the ceiling, outdoors it can grow up to 5 m.'),
+    get note() {
+      return t('Bind the smart plug (switch) or light that powers the tree: the lights twinkle and the star glows while it is on. Set its height below; indoors it must fit under the ceiling, outdoors it can grow up to {height}.', { height: formatLength(5, currentUnits(), 0) })
+    },
   },
   vase: { variantLabel: t('Type'), variants: [['tulips', t('Tulips')], ['branches', t('Branches')], ['dried', t('Dried flowers')]], variantDef: 'tulips', body: t('Color'), bodyList: BODY_COLORS, bodyDef: '#ffffff' },
   photoFrame: { variantLabel: t('Type'), variants: [['print', t('Printed')], ['digital', t('Digital')]], variantDef: 'print' },
@@ -1214,7 +1217,7 @@ export interface ItemPreset {
 }
 export const ITEM_PRESETS: ItemPreset[] = [
   { id: 'outdoorWallLight', kind: 'wallLight', label: t('Outdoor wall light'), sub: t('Lantern / sconce'), extra: { variant: 'traditional' } },
-  { id: 'windowFull', kind: 'window', label: t('Full-height window'), sub: `${formatNumber(1.2)} × ${formatNumber(2.1)} m`, extra: { len2: 2.1, y: -0.82 } },
+  { id: 'windowFull', kind: 'window', label: t('Full-height window'), get sub() { return formatCardSize(1.2, 2.1, currentUnits()) }, extra: { len2: 2.1, y: -0.82 } },
   // A window that does not open (fixed glazing): no sash and no swing arc; Opens / Fixed in its card switches it
   { id: 'windowFixed', kind: 'window', label: t('Fixed window'), sub: t('does not open'), extra: { fixed: true } },
   // Two sashes opening from the middle, each with its own sensor; Opens / Double / Fixed in its card switches it
@@ -1230,15 +1233,15 @@ export const ITEM_PRESETS: ItemPreset[] = [
   // A longer island with the sink in the middle and the dishwasher beside it; the card changes both
   { id: 'islandSink', kind: 'kitchenIsland', label: t('Island with sink'), sub: t('sink · dishwasher'), extra: { len: 2.4, sink: 'center', dishwasher: 'left' } },
   // Rug shapes; all the same kind, the card changes shape and size
-  { id: 'rugRound', kind: 'rug', label: t('Round rug'), sub: t('Ø {d} m · can be oval', { d: 1.6 }), extra: { variant: 'round', len: 1.6, len2: 1.6 } },
-  { id: 'rugCowhide', kind: 'rug', label: t('Cowhide'), sub: `${formatNumber(1.6)} × ${formatNumber(2)} m`, extra: { variant: 'cowhide', len: 1.6, len2: 2 } },
-  { id: 'rugSheep', kind: 'rug', label: t('Sheepskin'), sub: `${formatNumber(0.7)} × ${formatNumber(1)} m`, extra: { variant: 'sheep', len: 0.7, len2: 1 } },
+  { id: 'rugRound', kind: 'rug', label: t('Round rug'), get sub() { return t('Ø {d} · can be oval', { d: formatLength(1.6, currentUnits(), 1) }) }, extra: { variant: 'round', len: 1.6, len2: 1.6 } },
+  { id: 'rugCowhide', kind: 'rug', label: t('Cowhide'), get sub() { return formatCardSize(1.6, 2, currentUnits()) }, extra: { variant: 'cowhide', len: 1.6, len2: 2 } },
+  { id: 'rugSheep', kind: 'rug', label: t('Sheepskin'), get sub() { return formatCardSize(0.7, 1, currentUnits()) }, extra: { variant: 'sheep', len: 0.7, len2: 1 } },
   // Bed sizes and the loveseat: the same kinds, the card switches the size
-  { id: 'bedSingle', kind: 'bed', label: t('Single bed'), sub: `${formatNumber(1)} × ${formatNumber(2.1)} m`, extra: { variant: 'single', len: 1 } },
-  { id: 'bedKing', kind: 'bed', label: t('King-size bed'), sub: `${formatNumber(2)} × ${formatNumber(2.1)} m`, extra: { variant: 'king', len: 2 } },
+  { id: 'bedSingle', kind: 'bed', label: t('Single bed'), get sub() { return formatCardSize(1, 2.1, currentUnits()) }, extra: { variant: 'single', len: 1 } },
+  { id: 'bedKing', kind: 'bed', label: t('King-size bed'), get sub() { return formatCardSize(2, 2.1, currentUnits()) }, extra: { variant: 'king', len: 2 } },
   { id: 'loveseat', kind: 'sofa', label: t('Loveseat'), sub: t('2 seats'), extra: { variant: '2', len: 1.6 } },
   // A big tree planted in the garden or on a terrace; the height slider in its card goes from 0.6 to 5 m
-  { id: 'christmasTreeOutdoor', kind: 'christmasTree', label: t('Outdoor Christmas tree'), sub: t('{h} m · planted', { h: formatNumber(3.5) }), extra: { variant: 'ground', len: 3.5 } },
+  { id: 'christmasTreeOutdoor', kind: 'christmasTree', label: t('Outdoor Christmas tree'), get sub() { return t('{h} · planted', { h: formatLength(3.5, currentUnits(), 1) }) }, extra: { variant: 'ground', len: 3.5 } },
   { id: 'sectional', kind: 'sofa', label: t('Sectional sofa'), sub: t('L-shaped'), extra: { variant: 'lRight', len: 2.6, len2: 2 } },
   { id: 'stairsU', kind: 'stairs', label: t('U-shaped stairs'), sub: t('two flights and a landing'), extra: { variant: 'uRight', len: 2.1, len2: 2.6 } },
   // Types that people look for by their own name (the search finds them too)

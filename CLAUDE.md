@@ -68,7 +68,7 @@ npm run check:weather   # HA weather: rain, snow, storm, fog, wind, clouds, prev
 npm run check:dashboard # Dashboard customization: moving and dragging cards, hiding cards, tiles and rows, favorites, saving, new rooms, sync to HA, reset, phone: 15 checks
 npm run check:apartment # apartment mode: House / Apartment and the building floor, floor names, no roof or roof controls, the street below with the facade, nobody waiting outside, arrivals and the walk inside the entrance, reload, undo: 17 checks
 npm run check:windows   # fixed windows: the Opens / Fixed switch, no hinge or flip on a fixed window, the preset card, undo; sliding doors, double windows, wall openings, garage door width: 38 checks
-npm run check:floor-plan # reference floor plan workspace: coordinates, guards, image header sizes, detection and corrections, keyboard isolation, floor switching, door swings, sliding doors, preview, generation, scale calibration from several lines, meters and feet, themes, phone (docs/floor-plan-workspace.md): 121 checks
+npm run check:floor-plan # reference floor plan guide: image changes, scale from several lines, detecting again without losing corrections, review list, generation, drafts (reloads, two tabs, unreadable and newer data), project files, meters and feet, themes, phone (docs/floor-plan-workspace.md): 180 checks
 npm run check:home      # editing and items: doors, bindings, shaped rooms, resizing, deletion, item settings and models, the L sectional sofa, lights, migrations, people cues, groups, storage protection: 201 checks
 ```
 
@@ -138,7 +138,7 @@ src/
 │  ├─ pets.ts           pets: walking grid, A*, needs, goals
 │  ├─ migrate.ts        stored plan migrations
 │  ├─ units.ts          meters or feet: choice (useUnits), display (formatLength...) and reading (parseLength); data is always in metres
-│  ├─ referencePlan.ts, floorPlan*.ts   reference floor plan: image and scale, calibration, detection, import, review (docs/floor-plan-workspace.md)
+│  ├─ referencePlan.ts, floorPlan*.ts   reference floor plan: image, scale, detection, corrections, import, review, drafts and project files (docs/floor-plan-workspace.md)
 │  ├─ ids.ts            uid
 │  ├─ generate.ts       auto plan from HA areas + entities
 │  └─ layoutStore.ts    plan, selection, mode, tool, undo/redo, localStorage, JSON export/import
@@ -545,6 +545,7 @@ Rules:
 - Counted phrases use `tn(count, one, other, vars?)`: `tn(n, '{count} light', '{count} lights')`; the `other` form is the key, and translations give one form per plural category of their language.
 - Texts kept in tables or constants are marked with `msg()` (returns the text unchanged, so the checker sees it) and translated with `t()` where they are shown: `const LABEL = { a: msg('Clear') }`, then `t(LABEL[k])`.
 - Data from Home Assistant (entity, area and user names) and names from the user's plan are never translated. Demo data is the exception: its English names are translated at load time (`src/demo/snapshot.ts > SAMPLE_TEXTS`, keep it in sync with `sample-snapshot.json`; `american.ts`).
+- Lengths, sizes and areas go through `model/units.ts` (`formatLength`, `formatSize`, `formatThickness`, `formatArea`; typed lengths through `ui/LengthField.tsx`). Never write a unit into a text: pass the formatted value as a placeholder.
 - Numbers for display go through `formatNumber(n, maxDigits?, minDigits?)` (null or NaN shows "-"); `currentLang()` is a valid locale for other `Intl` and `toLocaleString` calls. Case-insensitive search and matching use `lower()`. For upper case use CSS `uppercase` (`<html lang>` is set, so language rules apply) rather than `toUpperCase()`.
 - Expect longer text than English: buttons, segmented controls and rows truncate instead of overflowing (see `DESIGN.md`).
 

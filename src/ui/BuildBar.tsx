@@ -6,7 +6,8 @@ import { rectBounds } from '@/model/geometry'
 import { presetRects, ROOM_PRESETS, usePlacement } from '@/model/placement'
 import { DESK_ONLY, STACKABLE } from '@/model/rules'
 import type { ItemKind } from '@/model/types'
-import { english, formatNumber, lower, t } from '@/i18n'
+import { english, lower, t } from '@/i18n'
+import { formatCardSize, useUnits, type Units } from '@/model/units'
 import { KIND_ICON } from './kindIcons'
 import { useThumbs } from './thumbStore'
 import { beginCardDrag } from './usePlacementInput'
@@ -82,13 +83,13 @@ const kindText = (kind: ItemKind) => {
   return searchText([m.label, GROUP_LABEL[m.group], ...m.domains.map((d) => DOMAIN_LABEL[d] ?? d), ...(o?.variants ?? []).map(([, label]) => label)])
 }
 
-function caption(kind: ItemKind) {
+function caption(kind: ItemKind, units: Units) {
   const m = CATALOG[kind]
   if (DESK_ONLY.includes(kind)) return t('goes on a desk')
   if (STACKABLE.includes(kind)) return t('also fits on a desk')
   if (m.wall && !['furniture', 'appliance', 'bath', 'garage'].includes(m.group)) return t('on the wall')
   if (m.domains.length) return [...new Set(m.domains.slice(0, 2).map((d) => DOMAIN_LABEL[d] ?? d))].join(' · ')
-  return `${formatNumber(m.size[0], 3)} × ${formatNumber(m.size[1], 3)} m`
+  return formatCardSize(m.size[0], m.size[1], units)
 }
 
 function Card({ active, img, Icon, label, sub, onPointerDown, onClick }: {
@@ -121,6 +122,7 @@ function Card({ active, img, Icon, label, sub, onPointerDown, onClick }: {
 
 /** Build bar at the bottom in edit mode: drag a card into the scene and drop it. */
 export default function BuildBar() {
+  const units = useUnits()
   const empty = useLayout((s) => (activeLevel(s)?.rooms.length ?? 0) === 0)
   // An empty plan starts with rooms: open on the Rooms tab and return to it when the plan becomes empty
   const [tab, setTab] = useState<Tab>(() => (empty ? 'room' : 'furniture'))
@@ -205,7 +207,7 @@ export default function BuildBar() {
                   img={(p.type === 'garden' && urls[`floor:${p.floor}`]) || (p.parts ? urls.roomL : urls.room)}
                   Icon={SquarePlus}
                   label={p.label}
-                  sub={`${formatNumber(b.maxX, 3)} × ${formatNumber(b.maxZ, 3)} m`}
+                  sub={formatCardSize(b.maxX, b.maxZ, units)}
                   onPointerDown={(e) => beginCardDrag({ type: 'room', preset: p }, e)}
                 />
               )
@@ -217,7 +219,7 @@ export default function BuildBar() {
                 img={urls[k]}
                 Icon={KIND_ICON[k]}
                 label={CATALOG[k].label}
-                sub={caption(k)}
+                sub={caption(k, units)}
                 onPointerDown={(e) => beginCardDrag({ type: 'item', kind: k }, e)}
               />
             ))}
@@ -251,7 +253,7 @@ export default function BuildBar() {
                   img={(p.type === 'garden' && urls[`floor:${p.floor}`]) || (p.parts ? urls.roomL : urls.room)}
                   Icon={SquarePlus}
                   label={p.label}
-                  sub={`${formatNumber(b.maxX, 3)} × ${formatNumber(b.maxZ, 3)} m${p.parts || p.turn ? ` · ${t('R rotates')}` : ''}`}
+                  sub={`${formatCardSize(b.maxX, b.maxZ, units)}${p.parts || p.turn ? ` · ${t('R rotates')}` : ''}`}
                   onPointerDown={(e) => beginCardDrag({ type: 'room', preset: p }, e)}
                 />
               )
@@ -266,7 +268,7 @@ export default function BuildBar() {
                 img={urls[k]}
                 Icon={KIND_ICON[k]}
                 label={CATALOG[k].label}
-                sub={caption(k)}
+                sub={caption(k, units)}
                 onPointerDown={(e) => beginCardDrag({ type: 'item', kind: k }, e)}
               />
             ))}

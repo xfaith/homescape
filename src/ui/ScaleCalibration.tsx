@@ -5,9 +5,10 @@ import { calibrate, GOOD_ERROR, lineAxis, linePixels, MAX_MEASUREMENTS, MIN_LINE
 import type { Point2 } from '@/model/floorPlanCoordinates'
 import { useFloorPlanEditor } from '@/model/floorPlanEditor'
 import { uid } from '@/model/ids'
-import { MAX_REFERENCE_WIDTH, MIN_REFERENCE_WIDTH, type ReferencePlan, type ScaleMeasurement } from '@/model/referencePlan'
+import { MAX_REFERENCE_WIDTH, MIN_REFERENCE_WIDTH, useReferencePlan, type ReferencePlan, type ScaleMeasurement } from '@/model/referencePlan'
 import { formatLength, useUnits, type Units } from '@/model/units'
 import { useNight } from '@/scene/useNight'
+import { GuideSteps } from './FloorPlanGuide'
 import { LengthField, UnitPicker } from './LengthField'
 import { BOARD_WIDTH, isField, normalizedPoint, useFloorPlanViewport } from './useFloorPlanViewport'
 
@@ -58,9 +59,9 @@ function qualityText(fit: CalibrationFit) {
 export function ScaleCalibration({ sessionKey, plan, image, onApply, onCancel }: Props) {
   const units = useUnits()
   const night = useNight()
-  const [lines, setLines] = useState<ScaleMeasurement[]>(plan.measurements)
+  const [lines, setLines] = useState<ScaleMeasurement[]>(plan.scaleDraft ?? plan.measurements)
   const [selected, setSelected] = useState<string | null>(null)
-  const [adding, setAdding] = useState(plan.measurements.length === 0)
+  const [adding, setAdding] = useState(!(plan.scaleDraft ?? plan.measurements).length)
   /** First point of the line being drawn, and where the pointer (or the dragged end) is */
   const [start, setStart] = useState<Point2 | null>(null)
   const [cursor, setCursor] = useState<Point2 | null>(null)
@@ -100,6 +101,11 @@ export function ScaleCalibration({ sessionKey, plan, image, onApply, onCancel }:
       if (useFloorPlanEditor.getState().activeWorkspace === sessionKey) useFloorPlanEditor.getState().setActiveWorkspace(null)
     }
   }, [sessionKey])
+
+  // Lines that are not applied yet stay with the plan, so going to another step and back keeps them
+  useEffect(() => {
+    if (lines !== plan.measurements && lines !== plan.scaleDraft) useReferencePlan.getState().update(sessionKey, { scaleDraft: lines })
+  }, [lines, plan.measurements, plan.scaleDraft, sessionKey])
 
   const removeLine = useCallback((id: string) => {
     const next = lines.filter(line => line.id !== id)
@@ -300,6 +306,7 @@ export function ScaleCalibration({ sessionKey, plan, image, onApply, onCancel }:
         {/* A fixed height on narrow screens: a growing list would resize the plan and reset its zoom */}
         <aside className="flex h-[48%] shrink-0 flex-col border-t border-line bg-card lg:h-auto lg:w-80 lg:border-l lg:border-t-0">
           <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto p-3 text-xs">
+            <div className="lg:hidden"><GuideSteps planKey={sessionKey} /></div>
             <UnitPicker />
             {hint && <p className="text-ink-2">{hint}</p>}
             {!lines.length && <p className="text-ink-3">{t('Measure between the same wall faces as the plan. Mixing inside faces and wall centers changes a room by 10 to 20 cm (4 to 8 in).')}</p>}

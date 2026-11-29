@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { t } from '@/i18n'
 import { useFloorPlanEditor } from './floorPlanEditor'
+import { IDENTITY, type Affine } from './floorPlanAffine'
 import type { Point2 } from './floorPlanCoordinates'
 import { uid } from './ids'
 
@@ -15,6 +16,16 @@ export interface ScaleMeasurement {
 /** Where the scale comes from. 'none': still the placeholder width, so nothing may be detected with it. */
 export type ScaleSource = 'none' | 'estimated' | 'typed' | 'measured'
 
+/** Steps of the floor plan guide (floorPlanGuide.ts) */
+export type GuideStep = 'image' | 'scale' | 'detect' | 'review'
+
+/** A pending change of the image: quarter turns clockwise, then degrees, then a crop normalized to the turned image */
+export interface ImageAdjustment {
+  turns: number
+  angle: number
+  crop: { x: number; y: number; w: number; h: number }
+}
+
 /** Allowed width of a reference image in metres, and the placeholder of a new one */
 export const MIN_REFERENCE_WIDTH = 0.5
 export const MAX_REFERENCE_WIDTH = 100
@@ -23,7 +34,14 @@ const DEFAULT_REFERENCE_WIDTH = 10
 export interface ReferencePlan {
   /** New for every uploaded image, even one with the same file name */
   id: string
+  /** The image in use: `source` seen through `toSource` (floorPlanImage.ts) */
   image: HTMLCanvasElement
+  /** The uploaded image, never changed */
+  source: HTMLCanvasElement
+  /** Maps normalized coordinates of `image` to those of `source` */
+  toSource: Affine
+  /** Counts image changes: normalized coordinates of another revision mean another place */
+  revision: number
   name: string
   aspect: number
 
@@ -31,6 +49,13 @@ export interface ReferencePlan {
   width: number
   scaleSource: ScaleSource
   measurements: ScaleMeasurement[]
+
+  /** Guide: the current step, and whether its large surface is open */
+  step: GuideStep
+  open: boolean
+  /** Lines and image changes that are not applied yet: moving between steps keeps them */
+  scaleDraft: ScaleMeasurement[] | null
+  imageDraft: ImageAdjustment | null
 
   /** Center position in world coordinates */
   x: number
@@ -52,6 +77,8 @@ interface ReferenceState {
   load: (key: string, file: File) => Promise<void>
   update: (key: string, patch: ReferenceSettings) => void
   remove: (key: string) => void
+  /** Puts a finished plan in place (a reopened draft or project) */
+  put: (key: string, plan: ReferencePlan) => void
 }
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024
@@ -89,6 +116,29 @@ export function imageHeaderSize(bytes: Uint8Array): { width: number; height: num
   return null
 }
 
+/** Decodes an image after checking its size from the header, at most MAX_TEXTURE_SIZE per side */
+export async function decodeReference(file: Blob): Promise<{ canvas: HTMLCanvasElement; aspect: number }> {
+  const size = imageHeaderSize(new Uint8Array(await file.arrayBuffer()))
+  if (!size || !size.width || !size.height) throw new Error(t('This file is not a readable PNG or JPEG image.'))
+  if (size.width > MAX_SIDE || size.height > MAX_SIDE || size.width * size.height > MAX_PIXELS) {
+    throw new Error(t('The image is too large ({width} × {height} pixels). Use an image under 40 megapixels.', { width: size.width, height: size.height }))
+  }
+  const bitmap = await createImageBitmap(file)
+  try {
+    if (!bitmap.width || !bitmap.height) throw new Error(t('This file is not a readable PNG or JPEG image.'))
+    const scale = Math.min(1, MAX_TEXTURE_SIZE / Math.max(bitmap.width, bitmap.height))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error(t('Unable to load reference image. Use PNG or JPEG under 10 MB.'))
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    return { canvas, aspect: bitmap.width / bitmap.height }
+  } finally {
+    bitmap.close()
+  }
+}
+
 export const referenceKey = (
   homeId: string,
   levelId: string,
@@ -106,79 +156,39 @@ export const useReferencePlan = create<ReferenceState>(
         throw new Error(t('Unable to load reference image. Use PNG or JPEG under 10 MB.'))
       }
 
-      const size = imageHeaderSize(new Uint8Array(await file.arrayBuffer()))
-      if (!size || !size.width || !size.height) throw new Error(t('This file is not a readable PNG or JPEG image.'))
-      if (size.width > MAX_SIDE || size.height > MAX_SIDE || size.width * size.height > MAX_PIXELS) {
-        throw new Error(t('The image is too large ({width} × {height} pixels). Use an image under 40 megapixels.', { width: size.width, height: size.height }))
+      const { canvas, aspect } = await decodeReference(file)
+      const plan: ReferencePlan = {
+        id: uid('ref'),
+        image: canvas,
+        source: canvas,
+        toSource: IDENTITY,
+        revision: 0,
+        name: file.name,
+        aspect,
+        width: DEFAULT_REFERENCE_WIDTH,
+        scaleSource: 'none',
+        measurements: [],
+        step: 'image',
+        open: true,
+        scaleDraft: null,
+        imageDraft: null,
+        x: 0,
+        z: 0,
+        rotation: 0,
+        opacity: 0.65,
+        visible: true,
       }
 
-      const bitmap = await createImageBitmap(file)
+      // A new image is a different coordinate frame: the old corrections go in the same step, only after decoding
+      // succeeded, so they can never be applied to the new image.
+      useFloorPlanEditor.getState().remove(key)
 
-      try {
-        if (!bitmap.width || !bitmap.height) {
-          throw new Error(t('This file is not a readable PNG or JPEG image.'))
-        }
-
-        const scale = Math.min(
-          1,
-          MAX_TEXTURE_SIZE /
-            Math.max(bitmap.width, bitmap.height),
-        )
-
-        const canvas = document.createElement('canvas')
-
-        canvas.width = Math.max(
-          1,
-          Math.round(bitmap.width * scale),
-        )
-
-        canvas.height = Math.max(
-          1,
-          Math.round(bitmap.height * scale),
-        )
-
-        const ctx = canvas.getContext('2d')
-
-        if (!ctx) {
-          throw new Error(t('Unable to load reference image. Use PNG or JPEG under 10 MB.'))
-        }
-
-        ctx.drawImage(
-          bitmap,
-          0,
-          0,
-          canvas.width,
-          canvas.height,
-        )
-
-        const plan: ReferencePlan = {
-          id: uid('ref'),
-          image: canvas,
-          name: file.name,
-          aspect: bitmap.width / bitmap.height,
-          width: DEFAULT_REFERENCE_WIDTH,
-          scaleSource: 'none',
-          measurements: [],
-          x: 0,
-          z: 0,
-          rotation: 0,
-          opacity: 0.65,
-          visible: true,
-        }
-
-        // A new image is a different coordinate frame: the old corrections go in the same step, only after decoding
-        // succeeded, so they can never be applied to the new image.
-        useFloorPlanEditor.getState().remove(key)
-
-        set((s) => ({
-          plans: {
-            ...s.plans,
-            [key]: plan,
-          },
-        }))
-      } finally {
-        bitmap.close()
-      }
+      set((s) => ({
+        plans: {
+          ...s.plans,
+          [key]: plan,
+        },
+      }))
     },
 
     update: (key, patch) =>
@@ -205,5 +215,19 @@ export const useReferencePlan = create<ReferenceState>(
 
         return { plans }
       }),
+
+    put: (key, plan) => set((s) => ({ plans: { ...s.plans, [key]: plan } })),
   }),
 )
+
+/** Moves a reference and its corrections to another floor */
+export function moveReference(from: string, to: string) {
+  const plan = useReferencePlan.getState().plans[from]
+  if (!plan || from === to) return
+  const editor = useFloorPlanEditor.getState()
+  const session = editor.sessions[from]
+  if (session) editor.save(to, session)
+  useReferencePlan.getState().put(to, plan)
+  editor.remove(from)
+  useReferencePlan.getState().remove(from)
+}

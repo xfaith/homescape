@@ -67,7 +67,10 @@ export const useUnitSettings = create<UnitsState>((set) => ({
 export const unitsOfHome = (length: unknown): Units | null => (length === 'mi' ? 'imperial' : length === 'km' ? 'metric' : null)
 
 /** Units to show: the choice, else Home Assistant's setting, else the browser's region */
-export const useUnits = (): Units => useUnitSettings((s) => (s.choice !== 'auto' ? s.choice : (s.home ?? regionUnits(navigator.languages ?? [navigator.language]))))
+const resolve = (s: UnitsState): Units => (s.choice !== 'auto' ? s.choice : (s.home ?? regionUnits(navigator.languages ?? [navigator.language])))
+export const useUnits = (): Units => useUnitSettings(resolve)
+/** Outside components (notices, texts of the catalog); a component that shows such a text calls useUnits() to follow changes */
+export const currentUnits = (): Units => resolve(useUnitSettings.getState())
 
 /** Length for display: "3.81 m", or feet and inches to the nearest half inch (12' 6") */
 export function formatLength(m: number, units: Units, digits = 2): string {
@@ -80,6 +83,23 @@ export function formatLength(m: number, units: Units, digits = 2): string {
   const rest = halves - feet * 24
   const inches = `${rest === 1 ? '' : Math.floor(rest / 2)}${rest % 2 ? '½' : ''}"`
   return feet ? `${sign}${feet}' ${inches}` : `${sign}${inches}`
+}
+
+/** Width and depth of a floor area or item: "3 × 3.5 m" or 9' 10" × 11' 6" */
+export const formatSize = (w: number, d: number, units: Units, digits = 3, minDigits = 0) =>
+  units === 'metric' ? `${formatNumber(w, digits, minDigits)} × ${formatNumber(d, digits, minDigits)} m` : `${formatLength(w, units)} × ${formatLength(d, units)}`
+
+/**
+ * Size on a build bar card. Feet and whole inches without spaces (13'1" × 9'10"): a longer text wraps, which makes the
+ * whole bar taller and covers more of the scene.
+ */
+export function formatCardSize(w: number, d: number, units: Units): string {
+  if (units === 'metric') return formatSize(w, d, units)
+  const short = (m: number) => {
+    const inches = Math.round(m / INCH)
+    return inches < 12 ? `${inches}"` : `${Math.floor(inches / 12)}'${inches % 12}"`
+  }
+  return `${short(w)} × ${short(d)}`
 }
 
 /** Small sizes such as wall thickness: whole centimetres or tenths of an inch */

@@ -64,7 +64,12 @@ export function LengthField({ value, label, hideLabel = false, id, min = 0, max 
         }}
         onBlur={commit}
         onKeyDown={event => {
-          if (event.key === 'Enter') commit()
+          if (event.key === 'Enter') {
+            // Leaving the field commits it, and hands Ctrl/Cmd+Z back to the plan; a refused length stays to be corrected
+            const metres = draft && read(draft.text)
+            if (onCommit && (!draft || fits(metres))) event.currentTarget.blur()
+            else commit()
+          }
           else if (event.key === 'Escape' && draft) {
             onLive?.(draft.from)
             setDraft(null)

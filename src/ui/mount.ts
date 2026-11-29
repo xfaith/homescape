@@ -1,3 +1,4 @@
+import { currentUnits, formatLength } from '@/model/units'
 import { useHa } from '@/ha/store'
 import { CATALOG, sizeOf } from '@/model/catalog'
 import { wallSnap } from '@/model/geometry'
@@ -60,7 +61,7 @@ export function setWallMount(item: Item, wall: boolean) {
   let patch: Partial<Item>
   if (wall) {
     const w = wallSnap(level.rooms, item.x, item.z, CATALOG[item.kind].size[1], 1.2, sizeOf(item.kind, item.len)[0], false, true, wallTop({ ...item, mount: 'wall', y: undefined }), stairsWallRuns(level.items))
-    if (!w) return useHa.setState({ notice: t('To hang it on the wall, first move it next to a wall (no wall within {distance} m)', { distance: 1.2 }) })
+    if (!w) return useHa.setState({ notice: t('To hang it on the wall, first move it next to a wall (no wall within {distance})', { distance: formatLength(1.2, currentUnits(), 1) }) })
     patch = { mount: 'wall', x: w.x, z: w.z, rot: w.rot, y: undefined }
   } else {
     const x = Math.round((item.x + Math.sin(item.rot) * 0.06) * 1000) / 1000

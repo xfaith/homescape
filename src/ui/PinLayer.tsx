@@ -1,3 +1,4 @@
+import { formatArea, formatSize, useUnits } from '@/model/units'
 import { isActive } from '@/ha/derive'
 import { useHa } from '@/ha/store'
 import { CATALOG } from '@/model/catalog'
@@ -44,13 +45,14 @@ function Anchor({ id, children }: { id: string; children: React.ReactNode }) {
 }
 
 function RoomTag({ room, stats, edit }: { room: Room; stats?: RoomStats; edit: boolean }) {
+  const units = useUnits()
   return (
     <Anchor id={`room-${room.id}`}>
       <div data-room-tag={room.id} className="flex items-center gap-2 whitespace-nowrap rounded-full border border-[var(--glass-border)] bg-[var(--surface)] py-1 pl-3 pr-3 shadow-sm backdrop-blur">
         <span className="text-[12px] font-semibold text-ink">{room.name}</span>
         {edit ? (
           <span className="hidden font-mono text-[11px] tabular-nums text-ink-3 sm:inline">
-            {room.parts?.length ? `${fmt(roomArea(room), 1)} m²` : `${fmt(room.w, 2)} × ${fmt(room.d, 2)} m`}
+            {room.parts?.length ? formatArea(roomArea(room), units, 1) : formatSize(room.w, room.d, units, 2, 2)}
           </span>
         ) : (
           <>

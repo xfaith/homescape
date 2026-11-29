@@ -1,3 +1,4 @@
+import { formatThickness, useUnits, type Units } from '@/model/units'
 import { Box, BrickWall, CircleHelp, Hand, House, Map, Minus, PanelRightClose, PanelRightOpen, Plus, Rotate3d, RotateCcw, RotateCw, Tag, Users, Warehouse, X } from 'lucide-react'
 import { useState } from 'react'
 import { cameraApi, type StreetKinds, toggleRoof, useView } from '@/scene/camera'
@@ -23,21 +24,26 @@ const KEYS: [string, string][] = [
   ['Esc', t('Leave placement, the tool or the selection')],
 ]
 
-const EDIT_KEYS: [string, string][] = [
+/** Steps the arrow keys move an item by, also with Shift (App.tsx) */
+const editKeys = (units: Units): [string, string][] => {
+  const steps = { step: formatThickness(0.05, units), large: formatThickness(0.25, units) }
+  return [
   [t('Drag a card from the bottom bar'), t('Place it (green fits, red does not)')],
   [t('Click a card, then the scene'), t('Click to place; several in a row with ⇧')],
   [t('Right click'), t('Cancel placement')],
   [t('Drag an item'), t('Move it (wall items stick to the wall)')],
   [t('Select a room, then drag'), t('Move the room with its contents')],
-  [t('Arrow keys'), t('Nudge the selected item 5 cm (25 cm with ⇧); a wall item moves ← → along the wall, ↑ ↓ up / down')],
+  [t('Arrow keys'), t('Nudge the selected item {step} ({large} with ⇧); a wall item moves ← → along the wall, ↑ ↓ up / down', steps)],
   ['R / ⇧R', t('Rotate 90° (the placement ghost or the selection)')],
-  ['Page Up / Page Down', t('Move the selected wall item 5 cm up / down (25 cm with ⇧); you can also drag the arrow next to it')],
+  ['Page Up / Page Down', t('Move the selected wall item {step} up / down ({large} with ⇧); you can also drag the arrow next to it', steps)],
   ['Delete', t('Delete (a selected room goes with its contents)')],
   [t('Area select tool + drag'), t('Select the rooms and items in the area; Delete removes them all')],
   ['⌘Z / ⇧⌘Z', t('Undo / redo')],
 ]
+}
 
 function Help({ onClose }: { onClose: () => void }) {
+  const units = useUnits()
   return (
     <div className="glass absolute right-[52px] top-0 w-[300px] rounded-2xl p-4">
       <div className="mb-2 flex items-center justify-between">
@@ -48,7 +54,7 @@ function Help({ onClose }: { onClose: () => void }) {
       </div>
       {[
         [t('Navigation'), KEYS],
-        [t('In edit mode'), EDIT_KEYS],
+        [t('In edit mode'), editKeys(units)],
       ].map(([title, rows]) => (
         <div key={title as string} className="mb-2.5 last:mb-0">
           <p className="mb-1 font-mono text-[10px] font-medium uppercase tracking-wider text-ink-3">{title as string}</p>

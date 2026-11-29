@@ -17,7 +17,7 @@ import { containerOf, interiorOf, moveWithContents, placeInside, toLocal } from 
 import { counterSink, islandParts } from '@/model/counter'
 import { mountCenter, mountY, setMountY, setWallMount } from './mount'
 import type { FloorMaterial, Item, ItemKind, Room, RoomType } from '@/model/types'
-import { currentLang, floorNumber, formatNumber, lower, msg, t, tc, tn } from '@/i18n'
+import { currentLang, floorNumber, lower, msg, t, tc, tn } from '@/i18n'
 import { clampFloor, DEFAULT_BUILDING_FLOOR, MAX_BUILDING_FLOOR } from '@/model/apartment'
 import { useView } from '@/scene/camera'
 import { BindingEditor, BindingSummary, itemName, itemStateLabel } from './Bindings'
@@ -31,6 +31,12 @@ import { KIND_ICON } from './kindIcons'
 import { fmt, type RoomStats } from './useHome'
 import { CAMERA_BASE_HEIGHT, CAMERA_SUPPORTS, defaultCameraHeight, type CameraMountSurface } from '@/model/cameraMount'
 import { ReferencePlanControls } from './ReferencePlanControls'
+import { LengthField } from './LengthField'
+import { useFloorPlanEditor } from '@/model/floorPlanEditor'
+import { currentUnits, formatArea, formatLength, formatThickness, useUnits } from '@/model/units'
+
+/** Longest side of a room that can be typed (m) */
+const MAX_ROOM_SIDE = 100
 
 const panel = 'glass pointer-events-auto flex max-h-full flex-col overflow-hidden rounded-2xl'
 /** Card body: a single column that never scrolls sideways (index.css > .panel-body). */
@@ -254,7 +260,7 @@ function MountHeight({ item }: { item: Item }) {
     <label className="grid gap-1.5">
       <span className="flex justify-between text-[12px] font-semibold text-ink-2">
         {t('Height on the wall (center)')}
-        <span className="font-mono tabular-nums text-ink">{fmt(mid, 2)} m</span>
+        <span className="font-mono tabular-nums text-ink">{formatLength(mid, currentUnits())}</span>
       </span>
       <input
         id={`mount-${item.id}`}
@@ -267,7 +273,7 @@ function MountHeight({ item }: { item: Item }) {
         onChange={(e) => setMountY(item, base + (Number(e.target.value) - mid), false)}
       />
       <span className="text-[11px] text-ink-3">
-        {t('Drag the item to move it along the wall, raise it with the arrow next to it. Keyboard: ← → along the wall, ↑ ↓ or Page Up / Page Down for the height (with ⇧ in 25 cm steps).')}
+        {t('Drag the item to move it along the wall, raise it with the arrow next to it. Keyboard: ← → along the wall, ↑ ↓ or Page Up / Page Down for the height (with ⇧ in steps of {step}).', { step: formatThickness(0.25, currentUnits()) })}
       </span>
     </label>
   )
@@ -507,7 +513,7 @@ function FurnitureOptions({ item }: { item: Item }) {
       const max = room ? wallLengthAt(room, item.x, item.z, item.rot) : null
       if (max != null) n = Math.min(n, Math.floor(max * 100) / 100)
     }
-    tryPatch({ len: n }, record, `${fmt(n, 1)} m`)
+    tryPatch({ len: n }, record, formatLength(n, currentUnits(), 1))
   }
   return (
     <div className="grid gap-3">
@@ -515,7 +521,7 @@ function FurnitureOptions({ item }: { item: Item }) {
         <label className="grid gap-1.5">
           <span className="flex justify-between text-[12px] font-semibold text-ink-2">
             {range.label ?? t('Length')}
-            <span className="font-mono tabular-nums text-ink">{fmt(len, 2)} m</span>
+            <span className="font-mono tabular-nums text-ink">{formatLength(len, currentUnits())}</span>
           </span>
           <input
             id={`len-${item.id}`}
@@ -617,7 +623,7 @@ function FurnitureOptions({ item }: { item: Item }) {
         <label className="grid gap-1.5">
           <span className="flex justify-between text-[12px] font-semibold text-ink-2">
             {range2.label}
-            <span className="font-mono tabular-nums text-ink">{fmt(len2, 2)} m</span>
+            <span className="font-mono tabular-nums text-ink">{formatLength(len2, currentUnits())}</span>
           </span>
           <input
             id={`len2-${item.id}`}
@@ -629,7 +635,7 @@ function FurnitureOptions({ item }: { item: Item }) {
             onPointerDown={() => checkpoint()}
             onChange={(e) => {
               const n = clampTo(range2, Number(e.target.value))
-              tryPatch({ len2: n }, false, `${fmt(n, 1)} m`)
+              tryPatch({ len2: n }, false, formatLength(n, currentUnits(), 1))
             }}
           />
         </label>
@@ -695,7 +701,7 @@ function FurnitureOptions({ item }: { item: Item }) {
               </div>
               <span className="text-[11px] text-ink-3">
                 {L < 0.9
-                  ? t('A sink needs a counter of at least {length} m.', { length: 0.9 })
+                  ? t('A sink needs a counter of at least {length}.', { length: formatLength(0.9, currentUnits(), 1) })
                   : t('The steel basin and tap are built into the counter; left and right as seen standing in front of it.')}
               </span>
             </div>
@@ -725,7 +731,7 @@ function FurnitureOptions({ item }: { item: Item }) {
               </div>
               <span className="text-[11px] text-ink-3">
                 {!fits
-                  ? t('A sink with a dishwasher needs an island of at least {length} m.', { length: formatNumber(1.5) })
+                  ? t('A sink with a dishwasher needs an island of at least {length}.', { length: formatLength(1.5, currentUnits(), 1) })
                   : item.sink && item.sink !== 'none'
                     ? t('Built in right beside the sink.')
                     : t('Built in at that end of the island.')}
@@ -1192,7 +1198,7 @@ function CameraMountOptions({ item }: { item: Item }) {
           <label className="grid gap-1.5">
             <span className="flex justify-between text-[12px] font-semibold text-ink-2">
               {t('Mounting height')}
-              <span className="font-mono tabular-nums text-ink">{fmt(height, 2)} m</span>
+              <span className="font-mono tabular-nums text-ink">{formatLength(height, currentUnits())}</span>
             </span>
             <input type="range" min={0.4} max={surface === 'tree' ? 3.5 : 1.3} step={0.05} value={height} onPointerDown={() => checkpoint()} onChange={(e) => updateItem(item.id, { y: Number(e.target.value) - CAMERA_BASE_HEIGHT }, false)} />
           </label>
@@ -1454,25 +1460,20 @@ function RoomParts({ room }: { room: Room }) {
     <div className="grid gap-2">
       <div className="flex items-center justify-between">
         <span className="text-[12px] font-semibold text-ink-2">{t('Shape')}</span>
-        <span className="font-mono text-[11px] text-ink-3">{fmt(roomArea(room), 1)} m²</span>
+        <span className="font-mono text-[11px] text-ink-3">{formatArea(roomArea(room), currentUnits(), 1)}</span>
       </div>
       {parts.map((p, i) => (
         <div key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_32px] items-end gap-2">
           {(['w', 'd'] as const).map((k) => (
-            <label key={k} className="grid min-w-0 gap-1">
-              <span className="text-[11px] text-ink-3">
-                {k === 'w' ? t('Part {number} · width', { number: i + 2 }) : t('Part {number} · depth', { number: i + 2 })}
-              </span>
-              <input
-                id={`part-${room.id}-${i}-${k}`}
-                type="number"
-                step={0.25}
-                min={0.5}
-                value={p[k]}
-                onChange={(e) => setSize(i, k, Number(e.target.value))}
-                className="w-full min-w-0 rounded-xl border border-line bg-surface px-3 py-2 font-mono text-[13px] tabular-nums"
-              />
-            </label>
+            <LengthField
+              key={k}
+              id={`part-${room.id}-${i}-${k}`}
+              label={k === 'w' ? t('Part {number} · width', { number: i + 2 }) : t('Part {number} · depth', { number: i + 2 })}
+              value={p[k]}
+              min={0.5}
+              max={MAX_ROOM_SIDE}
+              onCommit={(v) => setSize(i, k, v)}
+            />
           ))}
           <button type="button" onClick={() => removeRoomPart(room.id, i)} className="grid size-8 place-items-center rounded-lg text-ink-3 hover:bg-miss-50 hover:text-miss" title={t('Delete the part with everything in it')}>
             <Trash2 size={15} />
@@ -1525,7 +1526,7 @@ function RoomWalls({ room }: { room: Room }) {
             title={rail ? t('Select the railing') : t('Select the wall')}
           >
             <span className="truncate text-[12.5px] font-semibold text-ink-2">{wallName(w)}</span>
-            <span className="shrink-0 font-mono text-[11px] text-ink-3">{fmt(w.length, 1)} m</span>
+            <span className="shrink-0 font-mono text-[11px] text-ink-3">{formatLength(w.length, currentUnits(), 1)}</span>
           </button>
           <div className={`flex gap-1 ${rail ? 'w-[150px]' : 'w-[204px]'}`}>
             <button type="button" data-wall-state="closed" className={seg(w.state === 'wall')} onClick={() => w.state !== 'wall' && restoreWalls(room.id, [w.key])}>
@@ -1593,7 +1594,7 @@ function WallEdit({ room, wall }: { room: Room; wall: RoomWall }) {
         </div>
         <div className="flex items-center justify-between text-[12.5px]">
           <span className="font-semibold text-ink-2">{t('Length')}</span>
-          <span className="font-mono tabular-nums text-ink-2">{fmt(wall.length, 2)} m</span>
+          <span className="font-mono tabular-nums text-ink-2">{formatLength(wall.length, currentUnits())}</span>
         </div>
         {!wall.open && !rail && (
           <div className="grid gap-1.5">
@@ -1606,7 +1607,7 @@ function WallEdit({ room, wall }: { room: Room; wall: RoomWall }) {
                 {tc('wall', 'Half')}
               </button>
             </div>
-            {wall.state === 'half' && <span className="text-[11px] leading-relaxed text-ink-3">{t('A half wall is about 1 m high: furniture can stand against it, only low items hang on it.')}</span>}
+            {wall.state === 'half' && <span className="text-[11px] leading-relaxed text-ink-3">{t('A half wall is about {height} high: furniture can stand against it, only low items hang on it.', { height: formatLength(1, currentUnits(), 0) })}</span>}
           </div>
         )}
         {wall.open && (
@@ -1703,17 +1704,14 @@ function RoomEdit({ room }: { room: Room }) {
               ['d', t('Depth')],
             ] as const
           ).map(([k, label]) => (
-            <label key={k} className="grid min-w-0 gap-1">
-              <span className="text-[11px] text-ink-3">{room.parts?.length ? (k === 'w' ? t('Main part · width') : t('Main part · depth')) : label} (m)</span>
-              <input
-                id={`${k}-${room.id}`}
-                type="number"
-                step={0.25}
-                min={1}
-                value={room[k]}
-                onChange={(e) => {
-                  const v = Number(e.target.value)
-                  if (v < 1) return
+            <LengthField
+              key={`${k}-${room.id}`}
+              id={`${k}-${room.id}`}
+              label={room.parts?.length ? (k === 'w' ? t('Main part · width') : t('Main part · depth')) : label}
+              value={room[k]}
+              min={1}
+              max={MAX_ROOM_SIDE}
+              onCommit={(v) => {
                   const rooms = activeLevel(useLayout.getState())?.rooms ?? []
                   if (overlapsRoom({ ...room, [k]: v }, rooms, room.id)) {
                     useHa.setState({ notice: t('Rooms cannot overlap; this runs into the neighboring room.') })
@@ -1721,10 +1719,8 @@ function RoomEdit({ room }: { room: Room }) {
                   }
                   // Width moves the right wall, depth the front wall; the items on that wall come along
                   useLayout.getState().resizeEdge(room.id, -1, k === 'w' ? 'right' : 'front', k === 'w' ? room.x + v : room.z + v)
-                }}
-                className="w-full min-w-0 rounded-xl border border-line bg-surface px-3 py-2 font-mono text-[13px] tabular-nums"
-              />
-            </label>
+              }}
+            />
           ))}
         </div>
         <RoomParts room={room} />
@@ -1967,12 +1963,14 @@ function EditHelp() {
   const hasRegistry = useHa((s) => Boolean(s.registry))
   const list = useUnboundDevices()
   const [more, setMore] = useState(false)
+  // A large floor plan surface is open: show its step only
+  const guide = useFloorPlanEditor((s) => s.activeWorkspace !== null)
   const shown = more ? list : list.slice(0, 8)
   return (
     <div className={panel}>
       <Header eyebrow={empty ? t('Empty plan') : t('Edit')} title={empty ? t('Draw your home') : t('Shape your home')} Icon={Pencil} />
       <div className={`${body} gap-3 text-[13px] leading-relaxed text-ink-2`}>
-        <ol className="grid gap-2">
+        {!guide && <ol className="grid gap-2">
           {STEPS[empty ? 'empty' : 'edit'].map(([title, text], i) => (
             <li key={title} className="grid grid-cols-[24px_1fr] gap-2">
               <span className="grid size-6 place-items-center rounded-full bg-brand-50 font-mono text-[11px] font-semibold text-brand">{i + 1}</span>
@@ -1981,16 +1979,16 @@ function EditHelp() {
               </span>
             </li>
           ))}
-        </ol>
-        {!empty && <HomeType />}
+        </ol>}
+        {!guide && !empty && <HomeType />}
         <ReferencePlanControls />
-        {empty && hasRegistry && (
+        {!guide && empty && hasRegistry && (
           <button type="button" onClick={regenerateFromHa} className="flex items-center justify-center gap-2 rounded-xl border border-line py-2 text-[12.5px] font-semibold text-ink-2 hover:border-brand hover:text-brand">
             <WandSparkles size={15} />
             {t('Or set it up automatically from the Home Assistant areas')}
           </button>
         )}
-        {backup && (
+        {!guide && backup && (
           <button
             type="button"
             onClick={() => {
@@ -2011,7 +2009,7 @@ function EditHelp() {
             </span>
           </button>
         )}
-        {list.length > 0 && (
+        {!guide && list.length > 0 && (
           <div className="grid gap-1.5">
             <p className="text-[12px] font-semibold text-ink">{t('Devices not bound to any item ({count})', { count: list.length })}</p>
             {shown.map(({ e, kind, extra }) => {
@@ -2047,6 +2045,10 @@ function EditHelp() {
 }
 
 export default function Inspector({ stats }: { stats: Record<string, RoomStats> }) {
+  // Redraws every card when the units change; the cards read them with currentUnits()
+  useUnits()
+  // The build bar is hidden under a large floor plan surface: the panel can use its space
+  const guide = useFloorPlanEditor((s) => s.activeWorkspace !== null)
   const fps = useView((s) => s.fps)
   // Whether the panel is open (ui/panelState.ts): when closed it slides out to the right (down on narrow screens) and hides
   const open = usePanel((s) => s.open)
@@ -2080,7 +2082,7 @@ export default function Inspector({ stats }: { stats: Record<string, RoomStats> 
         data-open={open ? '1' : '0'}
         aria-hidden={open ? undefined : true}
         className={`pointer-events-none absolute inset-x-3 z-30 flex max-h-(--sheet) flex-col justify-end transition-[translate,opacity,visibility] duration-200 ease-out lg:inset-x-auto lg:right-4 lg:top-4 lg:max-h-none lg:w-(--panel-w) lg:justify-start ${
-          mode === 'edit' ? 'bottom-[176px] lg:bottom-[184px]' : 'bottom-[76px] lg:bottom-[84px]'
+          guide ? 'bottom-3 lg:bottom-4' : mode === 'edit' ? 'bottom-[176px] lg:bottom-[184px]' : 'bottom-[76px] lg:bottom-[84px]'
         } ${helpOnly ? 'hidden lg:flex' : ''} ${open ? '' : 'invisible translate-y-[calc(100%+80px)] opacity-0 lg:translate-x-[calc(100%+24px)] lg:translate-y-0'}`}
       >
         <SheetGrip />

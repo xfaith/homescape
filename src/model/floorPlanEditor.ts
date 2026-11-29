@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { Point2 } from './floorPlanCoordinates'
 import { DETECTION_PRESETS, type BoundaryEdit, type BoundaryTool, type DetectionOptions, type DetectionPreset, type DetectedRoom } from './floorPlanDetection'
 
 /** Scale of a reference image: its width in metres and its width to height ratio */
@@ -9,43 +10,45 @@ export interface ReferenceScale {
 
 export interface CorrectionSnapshot {
   rooms: DetectedRoom[]
+  /** Regions the user left out; a new detection leaves them out again */
+  excluded: DetectedRoom[]
   wallMask: string
   edits: BoundaryEdit[]
   roomEdits: boolean
+  /** Scale the rooms were detected at. Detection thresholds are in metres, so at another scale the result is out of date. */
   detectedScale: ReferenceScale | null
+  /** Settings this result was detected with */
+  activeOptions: DetectionOptions | null
+  /** Centers of enclosed regions that were left out as too small or irregular */
+  skipped: Point2[]
+  /** Room names the last detection could not place */
+  lost: string[]
 }
 
-export interface FloorPlanEditorSession {
+/** Corrections of one reference image: the current result (as in an undo step), the tools and the import settings */
+export interface FloorPlanEditorSession extends Omit<CorrectionSnapshot, 'rooms'> {
   preset: DetectionPreset
   options: DetectionOptions
   rooms: DetectedRoom[] | null
-  wallMask: string
   showWalls: boolean
   selectedRoom: number | null
   tool: BoundaryTool | 'select'
   thicknessM: number
   snap: boolean
-  edits: BoundaryEdit[]
-  roomEdits: boolean
   history: CorrectionSnapshot[]
-  activeOptions: DetectionOptions | null
-  mergeTarget: number | null
   includeDoors: boolean
   includeWindows: boolean
   narrowOpenings: boolean
   adaptiveDoorWidths: boolean
   cleanGeometry: boolean
   strictOpenings: boolean
-  workspaceOpen: boolean
-  /** Scale the rooms were detected at. Detection thresholds are in metres, so at another scale the result is out of date. */
-  detectedScale: ReferenceScale | null
 }
 
 interface FloorPlanEditorState {
   sessions: Record<string, FloorPlanEditorSession>
   /**
-   * The session whose 2D workspace is on screen right now. A session's own workspaceOpen flag survives switching
-   * floors and homes; this one is cleared when its panel unmounts, so the 3D editor never stays hidden behind nothing.
+   * The session whose large 2D surface is on screen right now. The plan's own `open` flag survives switching floors and
+   * homes; this one is cleared when its panel unmounts, so the 3D editor never stays hidden behind nothing.
    */
   activeWorkspace: string | null
   save: (key: string, session: Partial<FloorPlanEditorSession>) => void
@@ -57,6 +60,9 @@ export const createFloorPlanEditorSession = (): FloorPlanEditorSession => ({
   preset: 'detailed',
   options: { ...DETECTION_PRESETS.detailed },
   rooms: null,
+  excluded: [],
+  skipped: [],
+  lost: [],
   wallMask: '',
   showWalls: true,
   selectedRoom: null,
@@ -67,14 +73,12 @@ export const createFloorPlanEditorSession = (): FloorPlanEditorSession => ({
   roomEdits: false,
   history: [],
   activeOptions: null,
-  mergeTarget: null,
   includeDoors: false,
   includeWindows: false,
   narrowOpenings: false,
   adaptiveDoorWidths: false,
   cleanGeometry: false,
   strictOpenings: false,
-  workspaceOpen: true,
   detectedScale: null,
 })
 
@@ -122,7 +126,8 @@ export function rescaleSession(session: FloorPlanEditorSession, from: ReferenceS
   const rescaleEdits = (edits: BoundaryEdit[]) => edits.map(edit => ({ ...edit, thicknessM: edit.thicknessM * k }))
   return {
     rooms: session.rooms && rescaleDetectedRooms(session.rooms, from, to),
+    excluded: rescaleDetectedRooms(session.excluded, from, to),
     edits: rescaleEdits(session.edits),
-    history: session.history.map(step => ({ ...step, rooms: rescaleDetectedRooms(step.rooms, from, to), edits: rescaleEdits(step.edits) })),
+    history: session.history.map(step => ({ ...step, rooms: rescaleDetectedRooms(step.rooms, from, to), excluded: rescaleDetectedRooms(step.excluded, from, to), edits: rescaleEdits(step.edits) })),
   }
 }

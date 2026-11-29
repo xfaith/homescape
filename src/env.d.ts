@@ -11,6 +11,7 @@ interface Window {
     planView: (on: boolean) => void
     getState: () => unknown
     camera: () => { target: number[]; azimuth: number; polar: number; distance: number } | null
+    floorPlan: () => unknown
     project: (x: number, y: number, z: number) => { x: number; y: number } | null
     /** Pans the camera (x right, z forward; on the ground plane) */
     cameraPan: (x: number, z: number) => void

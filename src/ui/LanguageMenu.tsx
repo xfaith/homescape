@@ -1,5 +1,6 @@
 import { Check, Languages } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { UnitPicker } from './LengthField'
 import { currentLang, LANGUAGES, type Lang, savedLang, setLang, t } from '@/i18n'
 
 /*
@@ -31,6 +32,10 @@ export function LanguageList() {
           <span className="font-mono text-[10.5px] uppercase text-ink-3">{l.code}</span>
         </button>
       ))}
+      <div className="mt-1 grid gap-1.5 border-t border-line px-1 pb-1 pt-2">
+        <span className="text-[12px] font-semibold text-ink-2">{t('Units')}</span>
+        <UnitPicker />
+      </div>
     </div>
   )
 }
