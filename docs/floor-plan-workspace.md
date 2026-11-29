@@ -4,20 +4,24 @@ The 2D workspace is a presentation layer over the existing reference-image detec
 
 ## State ownership
 
-- `model/referencePlan.ts` owns decoded reference images and their physical placement.
+- `model/referencePlan.ts` owns decoded reference images, their physical placement, where their scale comes from (`scaleSource`) and the measured lines.
+- `model/floorPlanCalibration.ts` owns the scale math and `applyReferenceScale`, the only way to change a reference's scale.
+- `model/units.ts` owns the meters or feet setting, and the display and reading of lengths.
 - `model/floorPlanEditor.ts` owns temporary per-home/per-level correction sessions: detected rooms, the corrected mask, tools, undo history and generation options.
 - `model/floorPlanDetection.ts` performs raster detection and applies boundary edits.
 - `model/floorPlanImport.ts` converts corrected regions and opening masks into native rooms and items.
-- `ui/FloorPlanWorkspace.tsx` owns only viewport presentation state such as pan, zoom and overlay visibility.
+- `ui/FloorPlanWorkspace.tsx` owns only presentation state such as overlay visibility; `ui/ScaleCalibration.tsx` is the calibration surface. Both pan, zoom and pinch through `ui/useFloorPlanViewport.ts`.
 - Correction tools, brush width, snapping and the overlay legend live in that workspace. The inspector keeps detection/generation settings and room details, avoiding duplicate controls.
 
 A session's `workspaceOpen` flag is remembered for when its floor is shown again, but only `activeWorkspace` (set while the panel that owns the workspace is mounted) hides the 3D toolbars and turns off the app's global shortcuts (`App.tsx > useShortcuts`, `floorPlanWorkspaceActive`). Switching floor or home unmounts the panel and releases it, so the 3D editor is never left hidden behind nothing.
 
-Recalibrating the reference remounts the panel. Corrections are normalized, so they stay; `referenceWidth` records the width they were detected at and `rescaleDetectedRooms` brings room sizes up to date. The panel then suggests detecting again, because detection thresholds are in metres.
+A new scale remounts the panel. Corrections are normalized, so they stay; `applyReferenceScale` rescales everything in the session that is in metres in the same step (`rescaleSession`: room sizes, painted stroke thickness, undo steps). `detectedScale` records the scale of the last detection, also per undo step. While it differs from the reference's scale the panel asks to detect again, because detection thresholds are in metres. Every uploaded image gets a new `id`, and its old session is removed in the same step, so corrections never reach another image.
 
 Reference images are checked before decoding: `referencePlan.ts > imageHeaderSize` reads the PNG or JPEG header and refuses images over 40 megapixels or 16384 px per side (a small, highly compressed file could otherwise take gigabytes to decode).
 
 Reference images and correction sessions are intentionally not persisted. They survive changing inspector content and switching between 2D and 3D during the current page session. Generating the native layout remains the durable operation.
+
+The large surfaces are portals in `document.body`, outside the app element that carries the theme, so each sets `data-night` itself.
 
 ## Coordinate invariant
 
@@ -71,4 +75,23 @@ Detected regions can be classified in Room actions as indoor, patio, garden or l
 
 Generation still refuses to replace a non-empty level. A successful generation uses the current corrected rooms and mask, commits the resulting native layout, hides the reference plane, exits top-down plan mode and frames the home with the normal angled 3D camera.
 
-Scale calibration supports 50% to 600% zoom. Buttons zoom around the viewport center; Ctrl/Cmd plus the wheel zooms around the cursor, while normal scrolling pans the enlarged image. Calibration points remain normalized to the original image at every zoom level.
+## Scale
+
+Every metre-based detection threshold depends on the scale, so detection stays disabled until the user calibrates, types the reference width or explicitly accepts the estimated one (`scaleSource` 'none' until then). The width field is applied on Enter or when it loses focus, never while typing.
+
+Calibration opens on the large surface (a portal above the phone sheet) and takes one to five lines (`MAX_MEASUREMENTS`):
+
+- Lines are drawn with two clicks or a drag. A line within 4 degrees of straight straightens; Shift forces it. While drawing, existing lines let presses through, so the next line can start at the same corner; otherwise their ends can be dragged or moved with the arrow keys (one image pixel, Shift ten). A magnifier shows the exact point on the far side of the plan. A pinch between two taps keeps the first point.
+- The width is a least squares fit, `sum(length x span) / sum(span x span)`, so longer lines weigh more. Spans use the same proportions as the image-to-world transform. Each line shows how far it is off: up to 2% is good, up to 5% asks for a check, above that the lines do not agree. A single line is marked as unchecked. Disagreement warns but does not block.
+- With three or more lines, the one line whose removal makes the others agree is pointed out.
+- When horizontal and vertical lines agree among themselves but differ from each other by 3 to 25%, the image is probably stretched. "Correct image and apply" redraws it with the right proportions (`reshapeImage`) because the detector uses one metres-per-pixel value for both directions. Normalized points stay valid. A larger difference is treated as a wrong length.
+- When the scale cannot be applied, the reason is shown next to the disabled button.
+- Escape drops the line being drawn, leaves drawing or clears the selection, and closes calibration only when nothing changed. Cancel discards. While calibrating, the detection panel is hidden but stays mounted (`suspended`), so cancelling keeps a reviewed preview.
+
+## Units
+
+Everything is stored, computed and exported in metres; only display and typing change. The choice (Automatic, Meters, Feet) is kept per device in `homescape-units`. Automatic uses Home Assistant's length setting (`HaSource.lengthUnit`, the read-only `get_config` command), else the first browser language that names a region (a bare `en` says nothing), else metres.
+
+`parseLength` reads `12' 6"`, `12'-6 1/2"`, `12ft 6in`, `12.5 ft`, `150 in`, `3.81 m`, `381 cm` and `3,81`. A typed unit wins; a bare number is metres or decimal feet. Anything unclear is refused rather than guessed. `LengthField` shows the value in the other unit, so a wrong unit is easy to spot. Feet and inches are rounded to half an inch for display only, and a field that was not edited never writes its rounded text back.
+
+Units cover the floor plan tools so far. Room labels, the build bar and item cards still show metres.

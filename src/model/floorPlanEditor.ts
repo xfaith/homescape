@@ -1,11 +1,18 @@
 import { create } from 'zustand'
 import { DETECTION_PRESETS, type BoundaryEdit, type BoundaryTool, type DetectionOptions, type DetectionPreset, type DetectedRoom } from './floorPlanDetection'
 
+/** Scale of a reference image: its width in metres and its width to height ratio */
+export interface ReferenceScale {
+  width: number
+  aspect: number
+}
+
 export interface CorrectionSnapshot {
   rooms: DetectedRoom[]
   wallMask: string
   edits: BoundaryEdit[]
   roomEdits: boolean
+  detectedScale: ReferenceScale | null
 }
 
 export interface FloorPlanEditorSession {
@@ -30,8 +37,8 @@ export interface FloorPlanEditorSession {
   cleanGeometry: boolean
   strictOpenings: boolean
   workspaceOpen: boolean
-  /** Reference width (m) the rooms were detected at; their metric sizes are rescaled when it changes. */
-  referenceWidth: number | null
+  /** Scale the rooms were detected at. Detection thresholds are in metres, so at another scale the result is out of date. */
+  detectedScale: ReferenceScale | null
 }
 
 interface FloorPlanEditorState {
@@ -68,7 +75,7 @@ export const createFloorPlanEditorSession = (): FloorPlanEditorSession => ({
   cleanGeometry: false,
   strictOpenings: false,
   workspaceOpen: true,
-  referenceWidth: null,
+  detectedScale: null,
 })
 
 /**
@@ -96,11 +103,26 @@ export const useFloorPlanEditor = create<FloorPlanEditorState>((set) => ({
 export const floorPlanWorkspaceActive = () => useFloorPlanEditor.getState().activeWorkspace !== null
 
 /**
- * Rescales the metric fields of detected rooms after the reference width changed. Their regions are stored in
- * normalized image coordinates, so only metres change: lengths by the width ratio, areas by its square.
+ * Rescales the metric fields of detected rooms after the reference scale changed. Their regions are stored in normalized
+ * image coordinates, so only metres change.
  */
-export function rescaleDetectedRooms(rooms: DetectedRoom[], fromWidth: number, toWidth: number): DetectedRoom[] {
-  if (!(fromWidth > 0 && toWidth > 0) || fromWidth === toWidth) return rooms
-  const k = toWidth / fromWidth
-  return rooms.map(room => ({ ...room, widthM: room.widthM * k, depthM: room.depthM * k, area: room.area * k * k }))
+export function rescaleDetectedRooms(rooms: DetectedRoom[], from: ReferenceScale, to: ReferenceScale): DetectedRoom[] {
+  const kx = to.width / from.width
+  const kz = (to.width / to.aspect) / (from.width / from.aspect)
+  if (!(kx > 0 && kz > 0 && Number.isFinite(kx * kz)) || (kx === 1 && kz === 1)) return rooms
+  return rooms.map(room => ({ ...room, widthM: room.widthM * kx, depthM: room.depthM * kz, area: room.area * kx * kz }))
+}
+
+/**
+ * Everything in a session measured in metres, at a new reference scale, undo steps included. Painted strokes keep their
+ * thickness on the image, otherwise the next detection would draw them thicker or thinner than the user did.
+ */
+export function rescaleSession(session: FloorPlanEditorSession, from: ReferenceScale, to: ReferenceScale): Partial<FloorPlanEditorSession> {
+  const k = to.width / from.width
+  const rescaleEdits = (edits: BoundaryEdit[]) => edits.map(edit => ({ ...edit, thicknessM: edit.thicknessM * k }))
+  return {
+    rooms: session.rooms && rescaleDetectedRooms(session.rooms, from, to),
+    edits: rescaleEdits(session.edits),
+    history: session.history.map(step => ({ ...step, rooms: rescaleDetectedRooms(step.rooms, from, to), edits: rescaleEdits(step.edits) })),
+  }
 }

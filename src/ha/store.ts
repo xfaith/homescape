@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { DEMO_SNAPSHOT } from '@/demo/snapshot'
 import { t } from '@/i18n'
+import { unitsOfHome, useUnitSettings } from '@/model/units'
 import { createDemoSource, hasDemoExtras, isDemoExtra, onDemoExtras } from './demoSource'
 import { servedByHomeAssistant } from './embed'
 import { clearSavedTokens, connectEmbedded, connectLive, hasSavedTokens, isAuthCallback } from './liveSource'
@@ -120,6 +121,14 @@ export const useHa = create<HaState>()((set, get) => {
       merge()
     })
     syncOverlay()
+    // Units follow Home Assistant; the answer of a connection that was replaced meanwhile is ignored
+    useUnitSettings.getState().setHome(null)
+    void source.lengthUnit?.().then(
+      (length) => {
+        if (get().source === source) useUnitSettings.getState().setHome(unitsOfHome(length))
+      },
+      () => {},
+    )
     try {
       set({ registry: await source.registry() })
     } catch {

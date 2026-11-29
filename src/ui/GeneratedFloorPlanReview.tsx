@@ -1,15 +1,16 @@
 import { AlertTriangle, CheckCircle2, X } from 'lucide-react'
 import { t } from '@/i18n'
-import { HINGED_DOOR, isSlidingDoor, isWallOpening, SLIDING_DOOR, WALL_OPENING } from '@/model/catalog'
+import { HINGED_DOOR, isSlidingDoor, isWallOpening, SLIDING_DOOR, STANDARD_DOOR_WALL_MIN, WALL_OPENING } from '@/model/catalog'
 import type { GeneratedDoorPatch, FloorPlanValidationIssue } from '@/model/floorPlanReview'
 import type { Item } from '@/model/types'
+import { formatLength, useUnits, type Units } from '@/model/units'
 
-function issueMessage(issue: FloorPlanValidationIssue) {
+function issueMessage(issue: FloorPlanValidationIssue, units: Units) {
   switch (issue.code) {
     case 'no-rooms': return t('No rooms are ready to generate.')
     case 'room-overlap': return t('{count} overlapping room pairs must be corrected.', { count: issue.count })
     case 'invalid-door-placement': return t('{count} generated doors no longer pass native placement checks.', { count: issue.count })
-    case 'short-shared-wall': return t('{count} shared wall segments are shorter than 1.3 m. A standard indoor door will not fit; use a narrow door or wall opening.', { count: issue.count })
+    case 'short-shared-wall': return t('{count} shared wall segments are shorter than {length}. A standard indoor door will not fit; use a narrow door or wall opening.', { count: issue.count, length: formatLength(STANDARD_DOOR_WALL_MIN, units) })
     case 'unmatched-virtual-boundary': return t('A virtual boundary was not matched to a complete shared wall.')
     case 'invalid-shape': return t('{count} opening candidates have an unsupported shape or size.', { count: issue.count })
     case 'strict-filter': return t('{count} ambiguous opening candidates were removed by strict validation.', { count: issue.count })
@@ -20,6 +21,7 @@ function issueMessage(issue: FloorPlanValidationIssue) {
 }
 
 export function FloorPlanReadiness({ issues }: { issues: FloorPlanValidationIssue[] }) {
+  const units = useUnits()
   const errors = issues.filter(issue => issue.severity === 'error')
   const warnings = issues.filter(issue => issue.severity === 'warning')
   return <section data-floor-plan-readiness className={`grid gap-2 rounded-lg border p-2 ${errors.length ? 'border-red-400/60' : warnings.length ? 'border-orange-400/50' : 'border-green-500/50'}`}>
@@ -28,11 +30,12 @@ export function FloorPlanReadiness({ issues }: { issues: FloorPlanValidationIssu
       {errors.length ? t('Not ready to generate') : t('Ready to generate')}
     </div>
     {!issues.length && <p className="opacity-75">{t('No structural generation problems were found.')}</p>}
-    {issues.map(issue => <p key={issue.code} className={issue.severity === 'error' ? 'text-red-400' : 'text-orange-400'}>{issue.severity === 'error' ? t('Error') : t('Warning')}: {issueMessage(issue)}</p>)}
+    {issues.map(issue => <p key={issue.code} className={issue.severity === 'error' ? 'text-red-400' : 'text-orange-400'}>{issue.severity === 'error' ? t('Error') : t('Warning')}: {issueMessage(issue, units)}</p>)}
   </section>
 }
 
 export function GeneratedDoorEditor({ door, onChange, onClose }: { door: Item; onChange: (patch: GeneratedDoorPatch) => void; onClose: () => void }) {
+  const units = useUnits()
   const opening = isWallOpening(door)
   const sliding = isSlidingDoor(door)
   const range = opening ? WALL_OPENING : sliding ? SLIDING_DOOR : HINGED_DOOR
@@ -57,7 +60,7 @@ export function GeneratedDoorEditor({ door, onChange, onClose }: { door: Item; o
       <button type="button" className={button(opening)} aria-pressed={opening} onClick={() => setType('opening')}>{t('Wall opening')}</button>
     </div>
     <label className="grid gap-1">
-      <span>{t('Width')}: {width.toFixed(2)} m</span>
+      <span>{t('Width')}: {formatLength(width, units)}</span>
       <input data-generated-door-width type="range" min={range.min} max={range.max} step={0.05} value={width} onChange={event => onChange({ len: Number(event.target.value) })} />
     </label>
     {!opening && <>

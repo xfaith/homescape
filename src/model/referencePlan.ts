@@ -1,13 +1,36 @@
 import { create } from 'zustand'
 import { t } from '@/i18n'
+import { useFloorPlanEditor } from './floorPlanEditor'
+import type { Point2 } from './floorPlanCoordinates'
+import { uid } from './ids'
+
+/** A line drawn on the image (normalized points) and its real length in metres; null until it is typed */
+export interface ScaleMeasurement {
+  id: string
+  a: Point2
+  b: Point2
+  distance: number | null
+}
+
+/** Where the scale comes from. 'none': still the placeholder width, so nothing may be detected with it. */
+export type ScaleSource = 'none' | 'estimated' | 'typed' | 'measured'
+
+/** Allowed width of a reference image in metres, and the placeholder of a new one */
+export const MIN_REFERENCE_WIDTH = 0.5
+export const MAX_REFERENCE_WIDTH = 100
+const DEFAULT_REFERENCE_WIDTH = 10
 
 export interface ReferencePlan {
+  /** New for every uploaded image, even one with the same file name */
+  id: string
   image: HTMLCanvasElement
   name: string
   aspect: number
 
   /** Physical image width in meters */
   width: number
+  scaleSource: ScaleSource
+  measurements: ScaleMeasurement[]
 
   /** Center position in world coordinates */
   x: number
@@ -19,37 +42,8 @@ export interface ReferencePlan {
   opacity: number
   visible: boolean
 }
-export interface CalibrationPoint {
-  x: number
-  y: number
-}
-
-export function calibratedReferenceWidth(
-  plan: ReferencePlan,
-  a: CalibrationPoint,
-  b: CalibrationPoint,
-  distance: number,
-): number | null {
-  if (!Number.isFinite(distance) || distance <= 0) return null
-
-  const dx = (b.x - a.x) * plan.image.width
-  const dy = (b.y - a.y) * plan.image.height
-
-  const pixels = Math.hypot(dx, dy)
-
-  if (pixels < 5) return null
-
-  const width = distance * plan.image.width / pixels
-
-  if (!Number.isFinite(width) || width < 0.5 || width > 100) {
-    return null
-  }
-
-  return Math.round(width * 100) / 100
-}
-
 type ReferenceSettings = Partial<
-  Omit<ReferencePlan, 'image' | 'name' | 'aspect'>
+  Omit<ReferencePlan, 'id' | 'name'>
 >
 
 interface ReferenceState {
@@ -61,7 +55,7 @@ interface ReferenceState {
 }
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024
-const MAX_TEXTURE_SIZE = 2048
+export const MAX_TEXTURE_SIZE = 2048
 /**
  * Decoding happens at full size before the image is scaled down, so a small, highly compressed file of huge pixel
  * dimensions can take gigabytes. 40 megapixels (about 160 MB decoded) is far beyond any useful floor plan.
@@ -158,16 +152,23 @@ export const useReferencePlan = create<ReferenceState>(
         )
 
         const plan: ReferencePlan = {
+          id: uid('ref'),
           image: canvas,
           name: file.name,
           aspect: bitmap.width / bitmap.height,
-          width: 10,
+          width: DEFAULT_REFERENCE_WIDTH,
+          scaleSource: 'none',
+          measurements: [],
           x: 0,
           z: 0,
           rotation: 0,
           opacity: 0.65,
           visible: true,
         }
+
+        // A new image is a different coordinate frame: the old corrections go in the same step, only after decoding
+        // succeeded, so they can never be applied to the new image.
+        useFloorPlanEditor.getState().remove(key)
 
         set((s) => ({
           plans: {

@@ -1,7 +1,9 @@
-import { useState } from 'react'
-import { ReferencePlanCalibration } from './ReferencePlanCalibration'
+import { useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { LengthField, UnitPicker } from './LengthField'
+import { ScaleCalibration } from './ScaleCalibration'
 import { FloorPlanDetection } from './FloorPlanDetection'
-import { t } from '@/i18n'
+import { t, tn } from '@/i18n'
 
 import {
   activeHomeId,
@@ -10,14 +12,32 @@ import {
 } from '@/model/layoutStore'
 
 import {
+  MAX_REFERENCE_WIDTH,
+  MIN_REFERENCE_WIDTH,
   referenceKey,
   useReferencePlan,
+  type ReferencePlan,
 } from '@/model/referencePlan'
+import { applyReferenceScale } from '@/model/floorPlanCalibration'
+import { formatLength, useUnits } from '@/model/units'
 
 import { useView } from '@/scene/camera'
 import { useFloorPlanEditor } from '@/model/floorPlanEditor'
 
+/** Reference images can be moved this far from the center (m) */
+const MAX_OFFSET = 200
+
+function scaleText(plan: ReferencePlan) {
+  switch (plan.scaleSource) {
+    case 'none': return t('Scale not set')
+    case 'estimated': return t('Estimated scale')
+    case 'typed': return t('Scale from the typed width')
+    case 'measured': return tn(plan.measurements.length, 'Scale from {count} measurement', 'Scale from {count} measurements')
+  }
+}
+
 export function ReferencePlanControls() {
+  const units = useUnits()
   const homeId = useLayout(activeHomeId)
 
   const levelId = useLayout(
@@ -38,8 +58,14 @@ export function ReferencePlanControls() {
 
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState('')
-  const [calibrating, setCalibrating] = useState(false)
-  const [detecting, setDetecting] = useState(false)
+  // Kept per image: another floor, home or image never opens with them
+  const [calibratingId, setCalibratingId] = useState('')
+  const [detectingId, setDetectingId] = useState('')
+  const planId = plan ? `${key}:${plan.id}` : ''
+  const calibrating = planId !== '' && calibratingId === planId
+  const detecting = planId !== '' && detectingId === planId
+  const planImage = plan?.image
+  const image = useMemo(() => planImage?.toDataURL('image/png') ?? '', [planImage])
   const savedDetection = useFloorPlanEditor((s) => Boolean(s.sessions[key]))
 
   if (!levelId) return null
@@ -55,7 +81,8 @@ export function ReferencePlanControls() {
         {t('Upload a floor plan image and trace your rooms over it.')}
       </p>
 
-      <input
+      {/* A different image would discard the lines being drawn */}
+      {!calibrating && <input
         type="file"
         accept="image/png,image/jpeg"
         disabled={busy}
@@ -77,10 +104,6 @@ export function ReferencePlanControls() {
 
           try {
             await load(key, file)
-            // A replacement image has a different normalized coordinate frame.
-            // Discard its old temporary corrections only after decoding succeeds.
-            useFloorPlanEditor.getState().remove(key)
-
             const current = useLayout.getState()
 
             if (
@@ -95,7 +118,7 @@ export function ReferencePlanControls() {
             setBusy(false)
           }
         }}
-      />
+      />}
 
       {failed && (
         <p className="text-[11px] text-red-500">
@@ -109,76 +132,59 @@ export function ReferencePlanControls() {
             {plan.name}
           </p>
 
-          {/* Physical image width */}
+          {calibrating ? <p className="text-[12px] text-ink-2">{t('Set the scale on the large plan, then apply or cancel there.')}</p> : <>
+            <div data-scale-source={plan.scaleSource} className={`grid grid-cols-1 gap-3 rounded-lg border p-2 ${plan.scaleSource === 'none' ? 'border-orange-400/60' : 'border-line'}`}>
+              <div className="grid gap-1 text-[12px]">
+                <span className={`font-semibold ${plan.scaleSource === 'none' || plan.scaleSource === 'estimated' ? 'text-orange-500' : 'text-ink'}`}>{scaleText(plan)}</span>
+                {(plan.scaleSource === 'none' || plan.scaleSource === 'estimated') && <span className="text-ink-3">{t('Room sizes and the detection of walls, doors and windows depend on the scale.')}</span>}
+              </div>
+              <button type="button" onClick={() => setCalibratingId(planId)}
+                className={`min-h-10 w-full rounded-lg px-3 text-sm font-medium ${plan.scaleSource === 'none' ? 'bg-indigo-600 text-white hover:bg-indigo-500' : 'border border-line'}`}>
+                {t('Calibrate scale')}
+              </button>
+              {plan.scaleSource === 'none' && <button type="button" data-scale-estimate onClick={() => applyReferenceScale(key, { width: plan.width, scaleSource: 'estimated' })}
+                className="min-h-10 w-full rounded-lg border border-line px-3 text-[12px]">
+                {t('Use estimated scale ({width} wide)', { width: formatLength(plan.width, units) })}
+              </button>}
+              {/* Applied on Enter or when leaving the field: typing "12" must not pass through 1 */}
+              <LengthField key={planId} id="reference-width" label={t('Reference width')} value={plan.width} min={MIN_REFERENCE_WIDTH} max={MAX_REFERENCE_WIDTH}
+                onCommit={width => applyReferenceScale(key, { width, scaleSource: 'typed' })} />
+              <UnitPicker />
+            </div>
+            {!detecting && !savedDetection && <>
+              <button type="button" disabled={plan.scaleSource === 'none'} onClick={() => setDetectingId(planId)}
+                className="w-full rounded-lg bg-indigo-600 px-3 py-2.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40">
+                {t('Automatic room detection')}
+              </button>
+              {plan.scaleSource === 'none' && <p className="text-[11px] text-ink-3">{t('Calibrate the scale or choose the estimated one first.')}</p>}
+            </>}
+          </>}
 
-          <label className="grid gap-1.5">
-            <span className="text-[12px] font-semibold text-ink-2">
-              {t('Reference width')} (m)
-            </span>
+          {calibrating && createPortal(<ScaleCalibration
+            key={planId}
+            sessionKey={key}
+            plan={plan}
+            image={image}
+            onApply={patch => {
+              applyReferenceScale(key, { ...patch, scaleSource: 'measured' })
+              setCalibratingId('')
+            }}
+            onCancel={() => setCalibratingId('')}
+          />, document.body)}
 
-            <input
-              type="number"
-              min={0.5}
-              max={100}
-              step={0.1}
-              value={plan.width}
-              className="rounded-lg border border-line bg-surface px-3 py-2"
-              onChange={(e) => {
-                const width = e.target.valueAsNumber
-
-                if (Number.isFinite(width)) {
-                  update(key, {
-                    width: Math.min(
-                      100,
-                      Math.max(0.5, width),
-                    ),
-                  })
-                }
-              }}
+          {/* Hidden, not unmounted, while calibrating: cancelling must not lose a reviewed preview */}
+          {plan.scaleSource !== 'none' && (detecting || savedDetection) && <div className={calibrating ? 'hidden' : undefined}>
+            <FloorPlanDetection
+              key={`${planId}:${plan.width}:${plan.aspect}`}
+              sessionKey={key}
+              plan={plan}
+              image={image}
+              suspended={calibrating}
+              onClose={() => setDetectingId('')}
             />
-          </label>
- {!calibrating && (
-  <button
-    type="button"
-    onClick={() => setCalibrating(true)}
-    className="w-full rounded-lg bg-indigo-600 px-3 py-2.5
-      text-sm font-medium text-white transition-colors
-      hover:bg-indigo-500"
-  >
-    {t('Calibrate scale')}
-  </button>
-)}
+          </div>}
 
-{calibrating && (
-  <ReferencePlanCalibration
-    key={`${key}:${plan.name}`}
-    plan={plan}
-    onApply={(width) => {
-      update(key, { width })
-      setCalibrating(false)
-    }}
-    onCancel={() => setCalibrating(false)}
-  />
-)}
-{!detecting && !savedDetection && !calibrating && (
-  <button
-    type="button"
-    onClick={() => setDetecting(true)}
-    className="w-full rounded-lg bg-indigo-600 px-3 py-2.5
-      text-sm font-medium text-white hover:bg-indigo-500"
-  >
-    {t('Automatic room detection')}
-  </button>
-)}
-
-{(detecting || savedDetection) && (
-  <FloorPlanDetection
-    key={`${key}:${plan.name}:${plan.width}`}
-    sessionKey={key}
-    plan={plan}
-    onClose={() => setDetecting(false)}
-  />
-)}
+          {!calibrating && <>
           {/* Opacity */}
 
           <label className="grid gap-1.5">
@@ -207,49 +213,8 @@ export function ReferencePlanControls() {
           {/* Position */}
 
           <div className="grid grid-cols-2 gap-2">
-            <label className="grid gap-1.5">
-              <span className="text-[12px] text-ink-2">
-                X (m)
-              </span>
-
-              <input
-                type="number"
-                step={0.25}
-                value={plan.x}
-                className="min-w-0 rounded-lg border border-line bg-surface px-2 py-2"
-                onChange={(e) => {
-                  const x = e.target.valueAsNumber
-
-                  if (Number.isFinite(x)) {
-                    update(key, {
-                      x: Math.max(-200, Math.min(200, x)),
-                    })
-                  }
-                }}
-              />
-            </label>
-
-            <label className="grid gap-1.5">
-              <span className="text-[12px] text-ink-2">
-                Z (m)
-              </span>
-
-              <input
-                type="number"
-                step={0.25}
-                value={plan.z}
-                className="min-w-0 rounded-lg border border-line bg-surface px-2 py-2"
-                onChange={(e) => {
-                  const z = e.target.valueAsNumber
-
-                  if (Number.isFinite(z)) {
-                    update(key, {
-                      z: Math.max(-200, Math.min(200, z)),
-                    })
-                  }
-                }}
-              />
-            </label>
+            <LengthField key={`x:${planId}`} signed label="X" value={plan.x} max={MAX_OFFSET} onCommit={x => update(key, { x })} />
+            <LengthField key={`z:${planId}`} signed label="Z" value={plan.z} max={MAX_OFFSET} onCommit={z => update(key, { z })} />
           </div>
 
           {/* Rotation */}
@@ -311,6 +276,7 @@ export function ReferencePlanControls() {
           <p className="text-[11px] text-ink-3">
             {t('Reference images are temporary and are not saved with your home.')}
           </p>
+          </>}
         </>
       )}
     </div>

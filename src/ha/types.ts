@@ -38,6 +38,8 @@ export interface HaSource {
   subscribe(cb: (entities: Entities) => void): () => void
   callService(domain: string, service: string, data: Record<string, unknown>): Promise<void>
   registry(): Promise<HaRegistry>
+  /** Live only: Home Assistant's length unit setting ("km" or "mi"); read-only */
+  lengthUnit?(): Promise<string | null>
   close(): void
   /** Demo only: adds or updates an entity in the local state (tests; never touches a real home) */
   inject?(e: HassEntity): void

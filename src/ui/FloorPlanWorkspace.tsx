@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
 import { Eraser, Eye, EyeOff, Focus, Hand, Info, Magnet, MousePointer2, RotateCcw, SquareDashed, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { msg, t } from '@/i18n'
-import { fitFloorPlan, positive, zoomFloorPlanAt, type Point2, type ViewportTransform } from '@/model/floorPlanCoordinates'
+import { positive, type Point2 } from '@/model/floorPlanCoordinates'
 import type { BoundaryEdit, BoundaryTool, DetectedRoom } from '@/model/floorPlanDetection'
 import type { ReferencePlan } from '@/model/referencePlan'
+import { formatThickness, useUnits } from '@/model/units'
+import { useNight } from '@/scene/useNight'
+import { isField, normalizedPoint, useFloorPlanViewport } from './useFloorPlanViewport'
 
 const colors: Record<BoundaryTool, string> = {
   wall: '#ef4444', outdoor: '#84cc16', door: '#f97316', opening: '#eab308', window: '#3b82f6', erase: '#ffffff', virtual: '#14b8a6',
@@ -49,65 +52,34 @@ interface Props {
   onReturn: () => void
 }
 
-const BOARD_WIDTH = 1000
-/** Touch drags shorter than this stay taps (room selection) */
-const TOUCH_PAN_PX = 8
-
-const isField = (target: EventTarget | null) => {
-  const node = target as HTMLElement | null
-  return Boolean(node && (node.tagName === 'INPUT' || node.tagName === 'TEXTAREA' || node.tagName === 'SELECT' || node.isContentEditable))
-}
-
 export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom, tool, thicknessM, snap, showWalls, canUndo, busy = false, onTool, onThicknessM, onSnap, onShowWalls, onSelectRoom, onBoundary, onUndo, onReturn }: Props) {
-  const viewport = useRef<HTMLDivElement>(null)
-  const [transform, setTransform] = useState<ViewportTransform>({ x: 0, y: 0, scale: 1 })
+  const units = useUnits()
+  // Rendered into the body, outside the app element that carries the theme
+  const night = useNight()
   const [showImage, setShowImage] = useState(true)
   const [showRooms, setShowRooms] = useState(true)
   const [legendOpen, setLegendOpen] = useState(false)
-  const [panMode, setPanMode] = useState(false)
-  const [panning, setPanning] = useState<{ x: number; y: number; origin: ViewportTransform } | null>(null)
   const [draft, setDraft] = useState<BoundaryEdit | null>(null)
   const stroke = useRef<BoundaryEdit | null>(null)
-  /** Touch pointers on the viewport and the pinch that two of them started */
-  const touches = useRef(new Map<number, Point2>())
-  const pinch = useRef<{ distance: number; mid: Point2; origin: ViewportTransform } | null>(null)
-  /** A one-finger touch in select mode: becomes a pan once it moves, else it stays a tap */
-  const touchPan = useRef<{ id: number; x: number; y: number; origin: ViewportTransform } | null>(null)
-  // The overlay uses the image's own proportions, so room labels and strokes are not stretched on wide or tall plans.
-  const boardHeight = BOARD_WIDTH / positive(plan.aspect)
-  const board = { width: BOARD_WIDTH, height: boardHeight }
-  const yScale = boardHeight / 1000
-
-  // View transforms affect presentation only. All edits remain normalized to
-  // the source image so fitting, panning and zooming cannot change generation.
-  const fit = useCallback(() => {
-    const node = viewport.current
-    if (node) setTransform(fitFloorPlan(node.getBoundingClientRect(), { width: BOARD_WIDTH, height: boardHeight }, 36))
-  }, [boardHeight])
-
-  useEffect(() => {
-    const node = viewport.current
-    if (!node) return
-    const observer = new ResizeObserver(fit)
-    observer.observe(node)
-    fit()
-    return () => observer.disconnect()
-  }, [fit, plan.image])
-
   const cancelStroke = useCallback(() => {
     stroke.current = null
     setDraft(null)
   }, [])
+
+  // View transforms affect presentation only. All edits remain normalized to
+  // the source image so fitting, panning and zooming cannot change generation.
+  const { viewport, boardHeight, boardStyle, handlers, panMode, setPanMode, panning, pinch, fit, zoomCenter } = useFloorPlanViewport({
+    aspect: plan.aspect, image: plan.image, dragPan: tool === 'select' ? 'touch' : 'none', onPinch: cancelStroke,
+  })
+  // The overlay uses the image's own proportions, so room labels and strokes are not stretched on wide or tall plans.
+  const yScale = boardHeight / 1000
 
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
       // Typing in the side panel (a room name with spaces, a number field) keeps its normal keys
       if (isField(event.target)) return
       const mod = event.ctrlKey || event.metaKey
-      if (event.code === 'Space') {
-        event.preventDefault()
-        if (!event.repeat) setPanMode(true)
-      } else if (mod && event.key.toLowerCase() === 'z') {
+      if (mod && event.key.toLowerCase() === 'z') {
         event.preventDefault()
         if (!event.shiftKey) onUndo()
       } else if (event.key === 'Escape') {
@@ -122,49 +94,13 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
         }
       }
     }
-    const up = (event: KeyboardEvent) => {
-      if (event.code === 'Space') setPanMode(false)
-    }
-    const blur = () => setPanMode(false)
     window.addEventListener('keydown', down)
-    window.addEventListener('keyup', up)
-    window.addEventListener('blur', blur)
-    return () => {
-      window.removeEventListener('keydown', down)
-      window.removeEventListener('keyup', up)
-      window.removeEventListener('blur', blur)
-    }
-  }, [onReturn, onUndo, onTool, cancelStroke, rooms])
+    return () => window.removeEventListener('keydown', down)
+  }, [onReturn, onUndo, onTool, cancelStroke, rooms, setPanMode])
 
-  const local = useCallback((clientX: number, clientY: number): Point2 => {
-    const box = viewport.current!.getBoundingClientRect()
-    return { x: clientX - box.left, y: clientY - box.top }
-  }, [])
-
-  // React registers wheel listeners as passive, where preventDefault is ignored and the page itself zooms.
-  useEffect(() => {
-    const node = viewport.current
-    if (!node) return
-    const wheel = (event: WheelEvent) => {
-      event.preventDefault()
-      const point = local(event.clientX, event.clientY)
-      // Trackpad pinch arrives as ctrl + wheel with small deltas: zoom a little faster
-      const factor = Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0015))
-      setTransform(previous => zoomFloorPlanAt(previous, point, previous.scale * factor))
-    }
-    node.addEventListener('wheel', wheel, { passive: false })
-    return () => node.removeEventListener('wheel', wheel)
-  }, [local])
-
-  const normalized = (event: PointerEvent<SVGSVGElement>): Point2 => {
-    // The SVG is stretched to the board with preserveAspectRatio="none", so
-    // its rendered bounds are the authoritative image coordinate frame.
-    const box = event.currentTarget.getBoundingClientRect()
-    return {
-      x: Math.max(0, Math.min(1, (event.clientX - box.left) / positive(box.width))),
-      y: Math.max(0, Math.min(1, (event.clientY - box.top) / positive(box.height))),
-    }
-  }
+  // The SVG is stretched to the board with preserveAspectRatio="none", so
+  // its rendered bounds are the authoritative image coordinate frame.
+  const normalized = (event: PointerEvent<SVGSVGElement>): Point2 => normalizedPoint(event, event.currentTarget)
 
   const finish = (edit: BoundaryEdit, event: PointerEvent<SVGSVGElement>): BoundaryEdit => {
     const to = normalized(event)
@@ -176,84 +112,10 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
     return { ...edit, to }
   }
 
-  const pinchState = () => {
-    const [a, b] = [...touches.current.values()]
-    return { distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } }
-  }
-
-  // Capture phase: a second finger must win over a stroke the first finger started on the overlay.
-  const touchDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType !== 'touch') return
-    touches.current.set(event.pointerId, local(event.clientX, event.clientY))
-    if (touches.current.size === 2) {
-      cancelStroke()
-      touchPan.current = null
-      setPanning(null)
-      pinch.current = { ...pinchState(), origin: transform }
-      event.stopPropagation()
-    }
-  }
-
-  const touchMove = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType !== 'touch' || !touches.current.has(event.pointerId)) return
-    touches.current.set(event.pointerId, local(event.clientX, event.clientY))
-    const start = pinch.current
-    if (start && touches.current.size >= 2) {
-      const now = pinchState()
-      const zoomed = zoomFloorPlanAt(start.origin, start.mid, start.origin.scale * now.distance / start.distance)
-      setTransform({ ...zoomed, x: zoomed.x + now.mid.x - start.mid.x, y: zoomed.y + now.mid.y - start.mid.y })
-      event.stopPropagation()
-    }
-  }
-
-  const touchUp = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.pointerType !== 'touch') return
-    touches.current.delete(event.pointerId)
-    if (touches.current.size < 2) pinch.current = null
-  }
-
-  const beginPan = (event: PointerEvent<HTMLDivElement>) => {
-    if (pinch.current) return
-    if (event.pointerType === 'touch' && !panMode && tool === 'select') {
-      touchPan.current = { id: event.pointerId, x: event.clientX, y: event.clientY, origin: transform }
-      return
-    }
-    if (!(panMode || event.button === 1 || event.button === 2)) return
-    event.preventDefault()
-    event.stopPropagation()
-    setPanning({ x: event.clientX, y: event.clientY, origin: transform })
-    event.currentTarget.setPointerCapture(event.pointerId)
-  }
-
-  const movePan = (event: PointerEvent<HTMLDivElement>) => {
-    if (pinch.current) return
-    const pending = touchPan.current
-    if (pending && pending.id === event.pointerId && !panning && Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > TOUCH_PAN_PX) {
-      setPanning({ x: pending.x, y: pending.y, origin: pending.origin })
-      touchPan.current = null
-      event.currentTarget.setPointerCapture(event.pointerId)
-      return
-    }
-    if (!panning) return
-    setTransform({ ...panning.origin, x: panning.origin.x + event.clientX - panning.x, y: panning.origin.y + event.clientY - panning.y })
-  }
-
-  const endPan = (event: PointerEvent<HTMLDivElement>) => {
-    if (touchPan.current?.id === event.pointerId) touchPan.current = null
-    if (!panning) return
-    setPanning(null)
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
-  }
-
-  const zoomCenter = (factor: number) => {
-    const node = viewport.current
-    if (node) setTransform(previous => zoomFloorPlanAt(previous, { x: node.clientWidth / 2, y: node.clientHeight / 2 }, previous.scale * factor))
-  }
-
   const drawing = rooms !== null && tool !== 'select' && !panMode
 
   return (
-    <section className="pointer-events-auto fixed inset-0 z-[25] bg-ground/98 lg:right-(--panel)" aria-label={t('2D floor plan workspace')} aria-busy={busy}>
+    <section data-night={night} className="pointer-events-auto fixed inset-0 z-[25] bg-ground/98 text-ink lg:right-(--panel)" aria-label={t('2D floor plan workspace')} aria-busy={busy}>
       <div className="absolute inset-x-3 top-16 z-10 flex flex-wrap items-center gap-1 rounded-2xl border border-line bg-card/95 p-2 shadow-xl backdrop-blur lg:left-5 lg:right-5">
         <strong className="mr-2 px-2 text-sm">{t('2D floor plan editor')}</strong>
         {TOOLS.map(value => (
@@ -265,7 +127,7 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
         ))}
         {tool !== 'select' && <>
           <label className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2 py-1 text-xs" title={t('Correction width')}>
-            <span className="whitespace-nowrap">{(thicknessM * 100).toFixed(0)} cm</span>
+            <span className="whitespace-nowrap">{formatThickness(thicknessM, units)}</span>
             <input data-floor-plan-brush aria-label={t('Correction width')} className="w-20" type="range" min={0.05} max={1} step={0.05} value={thicknessM} onChange={event => onThicknessM(Number(event.target.value))} />
           </label>
           <label className="flex items-center gap-1 rounded-lg border border-line bg-surface px-2 py-2 text-xs" title={t('Snap to horizontal or vertical')}>
@@ -300,9 +162,8 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
         <button type="button" onClick={onReturn} title={`${t('Return to 3D')} (Esc)`} className="ml-auto flex items-center gap-1 rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-white"><X size={15} />{t('Return to 3D')}</button>
       </div>
       <div ref={viewport} data-floor-plan-workspace className={`absolute inset-x-0 bottom-0 top-16 touch-none overflow-hidden pt-14 ${panning ? 'cursor-grabbing' : panMode ? 'cursor-grab' : ''}`}
-        onPointerDownCapture={touchDown} onPointerMoveCapture={touchMove} onPointerUpCapture={touchUp} onPointerCancelCapture={touchUp}
-        onPointerDown={beginPan} onPointerMove={movePan} onPointerUp={endPan} onPointerCancel={endPan} onContextMenu={event => event.preventDefault()}>
-        <div className="absolute overflow-hidden bg-white shadow-2xl" style={{ width: board.width, height: board.height, transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`, transformOrigin: 'top left' }}>
+        {...handlers} onContextMenu={event => event.preventDefault()}>
+        <div className="absolute overflow-hidden bg-white shadow-2xl" style={boardStyle}>
           {showImage && <img src={image} alt={t('Reference floor plan')} draggable={false} className="absolute inset-0 h-full w-full select-none" />}
           {showWalls && wallMask && <img src={wallMask} alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute inset-0 h-full w-full select-none" />}
           <svg data-floor-plan-overlay className={`absolute inset-0 h-full w-full ${rooms === null || panMode || busy ? 'pointer-events-none' : tool === 'select' ? 'cursor-pointer' : 'cursor-crosshair'}`} viewBox={`0 0 1000 ${boardHeight}`} preserveAspectRatio="none"

@@ -45,6 +45,9 @@ export async function fakeLive() {
     async registry() {
       return { areas: [], entityArea: {}, skip: [] }
     },
+    async lengthUnit() {
+      return 'km'
+    },
     userData: {
       async get(key) {
         if (fakeUserData.failing) throw new Error('connection lost')

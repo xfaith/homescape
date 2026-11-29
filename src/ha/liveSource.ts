@@ -133,6 +133,10 @@ function sourceFromConnection(conn: Connection, label: string, owned: boolean): 
         entityModel: Object.fromEntries(ents.flatMap((e) => (e.device_id && deviceModel.has(e.device_id) ? [[e.entity_id, deviceModel.get(e.device_id)!]] : []))),
       }
     },
+    async lengthUnit() {
+      const config = await conn.sendMessagePromise<{ unit_system?: { length?: string } } | null>({ type: 'get_config' })
+      return config?.unit_system?.length ?? null
+    },
     userData: {
       async get(key) {
         const r = await conn.sendMessagePromise<{ value?: unknown } | null>({ type: 'frontend/get_user_data', key })

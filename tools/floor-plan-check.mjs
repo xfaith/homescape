@@ -14,6 +14,8 @@ const results = await page.evaluate(async () => {
   const detection = await import('/src/model/floorPlanDetection.ts')
   const editor = await import('/src/model/floorPlanEditor.ts')
   const referencePlan = await import('/src/model/referencePlan.ts')
+  const units = await import('/src/model/units.ts')
+  const calibration = await import('/src/model/floorPlanCalibration.ts')
   const near = (a, b, epsilon = 1e-9) => Math.abs(a - b) <= epsilon
   const checks = []
   const check = (condition, name) => checks.push({ condition, name })
@@ -96,8 +98,65 @@ const results = await page.evaluate(async () => {
   check(spaces.every(([name, type]) => detection.inferredSpaceType(name) === type), 'outdoor spaces are recognized from names in several languages')
 
   // Recalibration keeps corrections and only rescales metres
-  const scaled = editor.rescaleDetectedRooms([{ id: 1, widthM: 2, depthM: 3, area: 6 }], 10, 20)
+  const scaled = editor.rescaleDetectedRooms([{ id: 1, widthM: 2, depthM: 3, area: 6 }], { width: 10, aspect: 1 }, { width: 20, aspect: 1 })
   check(scaled[0].widthM === 4 && scaled[0].depthM === 6 && scaled[0].area === 24, 'recalibration rescales detected room sizes')
+  const reshaped = editor.rescaleDetectedRooms([{ id: 1, widthM: 2, depthM: 3, area: 6 }], { width: 10, aspect: 1 }, { width: 10, aspect: .5 })
+  check(reshaped[0].widthM === 2 && reshaped[0].depthM === 6 && reshaped[0].area === 12, 'correcting a stretched image rescales only the depth of detected rooms')
+  const room = { id: 1, widthM: 2, depthM: 3, area: 6 }, edit = { tool: 'wall', from: { x: 0, y: 0 }, to: { x: 1, y: 0 }, thicknessM: .2 }
+  const session = { ...editor.createFloorPlanEditorSession(), rooms: [room], edits: [edit], history: [{ rooms: [room], edits: [edit], wallMask: '', roomEdits: false, detectedScale: null }] }
+  const moved = editor.rescaleSession(session, { width: 10, aspect: 1 }, { width: 20, aspect: 1 })
+  check(near(moved.edits[0].thicknessM, .4) && near(moved.history[0].edits[0].thicknessM, .4) && moved.history[0].rooms[0].widthM === 4 && edit.thicknessM === .2, 'recalibration keeps painted strokes the same thickness on the image, undo steps included')
+
+  // Lengths: a typed unit wins, a bare number uses the setting, unclear text is refused instead of guessed
+  const ft = .3048, inch = .0254
+  const lengths = [
+    ["12' 6\"", 'metric', 12.5 * ft], ["12'6", 'imperial', 12.5 * ft], ["12'-6 1/2\"", 'imperial', 12 * ft + 6.5 * inch], ['12ft 6in', 'metric', 12.5 * ft], ['12 feet 6½ inches', 'metric', 12 * ft + 6.5 * inch],
+    ['12′ 6″', 'metric', 12.5 * ft], ['12’ 6”', 'metric', 12.5 * ft], ["12' 6''", 'metric', 12.5 * ft], ['12.5 ft', 'metric', 12.5 * ft], ["12'", 'metric', 12 * ft], ['150 in', 'metric', 150 * inch], ['6 1/2"', 'metric', 6.5 * inch], ['½"', 'metric', .5 * inch],
+    ['12.6', 'imperial', 12.6 * ft], ['12.6', 'metric', 12.6], ['3.81 m', 'imperial', 3.81], ['381cm', 'imperial', 3.81], ['3810 mm', 'imperial', 3.81], ['3,81', 'metric', 3.81], ['.5 m', 'metric', .5], [' 3.81 METERS ', 'imperial', 3.81],
+  ]
+  const wrong = lengths.filter(([text, system, metres]) => !near(units.parseLength(text, system) ?? NaN, metres, 1e-9))
+  check(!wrong.length, `typed lengths are read in every supported format ${JSON.stringify(wrong)}`)
+  const refused = ['', 'abc', '12 6', "12' 14\"", "12.5' 6\"", '1/0"', '-3 m', '0', '3 km', '1e3', '1,250.5', 'Infinity', '9'.repeat(60)].filter(text => units.parseLength(text, 'imperial') !== null)
+  check(!refused.length, `unclear, negative and zero lengths are refused ${JSON.stringify(refused)}`)
+  check(near(units.parseLength('-3.5 m', 'metric', true), -3.5) && units.parseLength('0', 'metric', true) === 0, 'positions may be negative or zero')
+  check(units.formatLength(12.5 * ft, 'imperial') === "12' 6\"" && units.formatLength(12 * ft - .001, 'imperial') === "12' 0\"" && units.formatLength(6.5 * inch, 'imperial') === '6½"' && units.formatLength(.5 * inch, 'imperial') === '½"' && units.formatLength(-ft, 'imperial') === "-1' 0\"" && units.formatLength(0, 'imperial') === '0"', 'feet and inches round to half an inch and carry into the next foot')
+  check(units.formatLength(3.81, 'metric') === '3.81 m' && units.formatArea(10, 'metric') === '10.00 m²' && units.formatArea(10, 'imperial') === '108 ft²' && units.formatThickness(.1, 'imperial') === '3.9"', 'lengths, areas and thicknesses are shown in the chosen units')
+  const roundTrips = Array.from({ length: 400 }, (_, i) => i * inch / 2 + inch / 2).every(metres => near(units.parseLength(units.formatLength(metres, 'imperial'), 'metric'), metres, 1e-9))
+  check(roundTrips, 'shown feet and inches can be typed back')
+  check(units.regionUnits(['en', 'en-US']) === 'imperial' && units.regionUnits(['en-GB', 'en-US']) === 'metric' && units.regionUnits(['en', 'x']) === 'metric' && units.unitsOfHome('mi') === 'imperial' && units.unitsOfHome('km') === 'metric' && units.unitsOfHome(null) === null, 'automatic units follow Home Assistant or the region, never a bare language')
+
+  // Scale from several lines, on an image twice as wide as it is high
+  const scaleCanvas = document.createElement('canvas')
+  scaleCanvas.width = 1000
+  scaleCanvas.height = 500
+  const scalePlan = { image: scaleCanvas, aspect: 2 }
+  let lineId = 0
+  const line = (x1, y1, x2, y2, distance) => ({ id: String(lineId++), a: { x: x1, y: y1 }, b: { x: x2, y: y2 }, distance })
+  const solve = (...lines) => calibration.calibrate(scalePlan, lines)
+  const single = solve(line(.1, .5, .9, .5, 8))
+  check(single.ok && single.fit.width === 10 && single.fit.quality === 'single', 'one line sets the scale and is reported as unchecked')
+  const pair = solve(line(.1, .5, .9, .5, 8), line(.5, 0, .5, 1, 5))
+  check(pair.ok && pair.fit.width === 10 && pair.fit.quality === 'good' && pair.fit.maxError < 1e-9 && !pair.fit.stretch, 'matching horizontal and vertical lines agree on a wide image')
+  const diagonal = solve(line(0, 0, 1, 1, Math.hypot(10, 5)))
+  check(diagonal.ok && diagonal.fit.width === 10, 'diagonal lines use the image proportions')
+  const weighted = solve(line(0, .2, 1, .2, 10), line(0, .4, .1, .4, 1.1))
+  check(weighted.ok && Math.abs(weighted.fit.width - 10) < .02 && Math.abs(weighted.fit.errors[0]) < Math.abs(weighted.fit.errors[1]), 'longer lines weigh more')
+  const typo = solve(line(0, .2, .8, .2, 8), line(0, .4, .7, .4, 7), line(0, .6, .6, .6, 9))
+  check(typo.ok && typo.fit.quality === 'bad' && typo.fit.suspect === 2 && !typo.fit.stretch, 'one wrong length among three is pointed out')
+  const stretched = solve(line(0, .2, .8, .2, 8), line(.5, 0, .5, 1, 5.5))
+  check(stretched.ok && stretched.fit.stretch && near(stretched.fit.stretch.width, 10) && near(stretched.fit.stretch.aspect, 2 / 1.1, 1e-6) && stretched.fit.suspect === null, 'a stretched image is recognized with its real proportions')
+  const fixedImage = calibration.reshapeImage(scaleCanvas, stretched.fit.stretch.aspect)
+  const afterFix = calibration.calibrate({ image: fixedImage, aspect: stretched.fit.stretch.aspect }, [line(0, .2, .8, .2, 8), line(.5, 0, .5, 1, 5.5)])
+  check(fixedImage.width === 1000 && fixedImage.height === 550 && afterFix.ok && afterFix.fit.maxError < 1e-6 && !afterFix.fit.stretch, 'the corrected image makes the same lines agree')
+  const tall = calibration.reshapeImage(scaleCanvas, .25)
+  check(Math.max(tall.width, tall.height) <= referencePlan.MAX_TEXTURE_SIZE, 'a corrected image stays within the texture limit')
+  const unlikely = solve(line(0, .2, .8, .2, 8), line(.5, 0, .5, 1, 9))
+  check(unlikely.ok && !unlikely.fit.stretch && unlikely.fit.quality === 'bad', 'an extreme difference is a wrong length, not a stretched image')
+  const problems = [solve(), solve(line(.5, .5, .502, .5, 1)), solve(line(0, 0, 1, 0, null)), solve(line(0, 0, 1, 0, 8), line(0, 0, 1, 0, NaN)), solve(line(0, 0, .01, 0, 50)), solve(line(0, 0, 1, 0, .1))].map(entry => entry.ok ? 'ok' : entry.problem.code)
+  check(problems.join() === 'no-lines,too-short,no-distance,no-distance,out-of-range,out-of-range', `every reason for not applying a scale is reported ${problems}`)
+  const from = { x: .2, y: .2 }
+  const soft = calibration.straighten(scalePlan, from, { x: .8, y: .22 }, false), free = calibration.straighten(scalePlan, from, { x: .8, y: .5 }, false), forced = calibration.straighten(scalePlan, from, { x: .8, y: .5 }, true)
+  check(soft.y === .2 && free.y === .5 && forced.y === .2, 'nearly straight lines straighten, diagonal ones only with Shift')
 
   // A 2 m door candidate on a facade becomes a sliding glass door instead of being rejected
   const maskSize = 200
@@ -146,12 +205,153 @@ const floorPlanPng = await page.evaluate(() => {
   return canvas.toDataURL('image/png').split(',')[1]
 })
 await upload.setInputFiles({ name: 'synthetic-floor-plan.png', mimeType: 'image/png', buffer: Buffer.from(floorPlanPng, 'base64') })
-await page.getByRole('button', { name: 'Calibrate scale' }).click()
-await page.getByTitle('Zoom in', { exact: true }).click()
-const calibrationZoomed = await page.getByText('125%', { exact: true }).isVisible() && await page.locator('[data-calibration-viewport]').isVisible()
-console.log(`${calibrationZoomed ? 'PASS' : 'FAIL'} scale calibration supports zoom with a scrollable precision viewport`)
-if (!calibrationZoomed) failures += 1
+const report = (condition, name) => {
+  console.log(`${condition ? 'PASS' : 'FAIL'} ${name}`)
+  if (!condition) failures += 1
+}
+const scaleCard = page.locator('[data-scale-source]')
+const scaleSource = () => scaleCard.getAttribute('data-scale-source')
+const detectionButton = page.getByRole('button', { name: 'Automatic room detection' })
+await scaleCard.waitFor()
+report(await scaleSource() === 'none' && await detectionButton.isDisabled(), 'detection waits until a scale is chosen')
+await page.locator('[data-scale-estimate]').click()
+report(await scaleSource() === 'estimated' && await detectionButton.isEnabled(), 'an estimated scale is an explicit choice')
+// Headless Chrome reports en-US, so automatic units are feet and inches
+const widthField = page.locator('#reference-width')
+const automatic = await widthField.inputValue()
+await scaleCard.locator('[data-unit-choice="metric"]').click()
+const metric = await widthField.inputValue()
+report(automatic === `32' 9½"` && metric === '10.00 m' && await scaleSource() === 'estimated', `changing units only changes how lengths are shown (${automatic}, ${metric})`)
+await widthField.fill('1')
+const whileTyping = await page.evaluate(() => document.querySelector('[data-scale-source]').getAttribute('data-scale-source'))
+await widthField.fill('12')
+await widthField.press('Enter')
+report(whileTyping === 'estimated' && await scaleSource() === 'typed' && await widthField.inputValue() === '12.00 m', 'the reference width is applied on Enter, not while typing')
+await widthField.fill('500')
+await widthField.press('Enter')
+const widthRefused = await widthField.getAttribute('aria-invalid') === 'true'
+await widthField.press('Escape')
+report(widthRefused && await widthField.inputValue() === '12.00 m', 'an impossible width is refused with a reason and Esc restores the old one')
+
+const calibrateButton = page.getByRole('button', { name: 'Calibrate scale' })
+const calibrationSurface = page.locator('[data-calibration]')
+const scaleStatus = page.locator('[data-calibration-status]')
+const statusCode = () => scaleStatus.getAttribute('data-calibration-status')
+const applyScale = page.getByRole('button', { name: 'Apply scale' })
+const calibrationPoint = async (x, y) => {
+  const rect = await page.locator('[data-calibration-overlay]').boundingBox()
+  return [rect.x + rect.width * x, rect.y + rect.height * y]
+}
+const dragLine = async (x1, y1, x2, y2) => {
+  await page.mouse.move(...await calibrationPoint(x1, y1))
+  await page.mouse.down()
+  await page.mouse.move(...await calibrationPoint(x2, y2), { steps: 6 })
+  await page.mouse.up()
+}
+await calibrateButton.click()
+await calibrationSurface.waitFor()
+const surfaceBox = await page.locator('[data-calibration-viewport]').boundingBox()
+report(surfaceBox.width > 450 && await page.getByRole('navigation', { name: 'Build bar' }).count() === 0, 'calibration opens on the large surface and hides the 3D toolbars')
+report(await statusCode() === 'no-lines' && await applyScale.isDisabled(), 'a scale cannot be applied without a line, and the reason is shown')
+await page.mouse.move(...await calibrationPoint(.3, .4))
+const themes = await page.evaluate(async () => {
+  const surface = document.querySelector('[data-calibration]'), aside = surface.querySelector('aside')
+  const read = () => [getComputedStyle(surface).backgroundColor, getComputedStyle(surface).color, getComputedStyle(aside).backgroundColor]
+  const wait = () => new Promise(resolve => setTimeout(resolve, 400))
+  window.__homescape.setTheme('day'); await wait()
+  const day = read()
+  window.__homescape.setTheme('night'); await wait()
+  const night = read()
+  window.__homescape.setTheme('day'); await wait()
+  return { day, night }
+})
+report(themes.day.every((color, i) => color !== themes.night[i]) && !themes.day[2].includes('rgba(0, 0, 0, 0)'), 'the large surface follows the day and night themes and its cards have a background')
+report(await page.locator('[data-calibration-loupe]').isVisible(), 'a magnifier shows the point under the pointer')
+const pageZoom = await page.evaluate(() => new Promise(resolve => {
+  const node = document.querySelector('[data-calibration-viewport]')
+  const event = new WheelEvent('wheel', { deltaY: -40, ctrlKey: true, bubbles: true, cancelable: true, clientX: 300, clientY: 300 })
+  node.dispatchEvent(event)
+  resolve(event.defaultPrevented)
+}))
+report(pageZoom, 'Ctrl plus the wheel zooms the plan, not the page')
+await calibrationSurface.getByTitle('Fit to view').click()
+await page.waitForTimeout(80)
+// Two clicks make a line; Escape drops a first point without closing
+await page.mouse.click(...await calibrationPoint(.1, .2))
+await page.keyboard.press('Escape')
+report(await calibrationSurface.isVisible() && await page.locator('[data-calibration-row]').count() === 0, 'Esc drops a started line without closing calibration')
+await page.mouse.click(...await calibrationPoint(.1, .2))
+await page.mouse.click(...await calibrationPoint(.9, .2))
+const firstLength = page.locator('[data-calibration-row="1"] input')
+await firstLength.waitFor()
+await page.waitForTimeout(80)
+report(await firstLength.evaluate(node => node === document.activeElement) && await statusCode() === 'no-distance', 'two clicks draw a line and move on to its length')
+await page.keyboard.type(`26' 3"`)
+const typedHint = await page.locator('[data-calibration-row="1"]').textContent()
+report(await statusCode() === 'single' && typedHint.includes(`26' 3"`) && await applyScale.isEnabled(), 'feet and inches can be typed while meters are shown')
+// The second line starts at the same corner: the first line's handle must not be grabbed
+await page.locator('[data-calibration-add]').click()
+report(await firstLength.inputValue() === '8.001 m', 'a typed length is shown in the chosen units afterwards')
+await dragLine(.1, .2, .1, .8)
+const secondLength = page.locator('[data-calibration-row="2"] input')
+await secondLength.waitFor()
+await secondLength.fill('4.5 m')
+report(await statusCode() === 'good' && await page.locator('[data-calibration-error]').count() === 2, 'a second line from the same corner checks the first one')
+await secondLength.fill('4.8')
+report(await page.locator('[data-calibration-stretch]').isVisible(), 'different horizontal and vertical scales offer to correct the image')
+await secondLength.fill('nonsense')
+report(await statusCode() === 'no-distance' && await applyScale.isDisabled(), 'unreadable text never keeps the previous length')
+await secondLength.fill('4.5')
+await secondLength.press('Enter')
+const end = page.locator('[data-calibration-line="2"] [data-calibration-end="b"]')
+const endY = () => end.locator('circle').first().getAttribute('cy').then(Number)
+const beforeNudge = await endY()
+await end.focus()
+await page.keyboard.press('ArrowDown')
+const oneStep = await endY() - beforeNudge
+await page.keyboard.press('Shift+ArrowDown')
+const tenSteps = await endY() - beforeNudge - oneStep
+report(Math.abs(oneStep - 1.25) < 1e-6 && Math.abs(tenSteps - 12.5) < 1e-6, 'arrow keys move an end by one image pixel, with Shift by ten')
+const beforeDrag = await endY()
+const handle = await end.locator('circle').nth(2).boundingBox()
+await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+await page.mouse.down()
+await page.mouse.move(...await calibrationPoint(.1, .8), { steps: 5 })
+await page.mouse.up()
+report(Math.abs(await endY() - beforeDrag) > 5 && await page.locator('[data-calibration-row]').count() === 2, 'an end can be dragged without drawing another line')
+await page.keyboard.press('Escape')
+await page.keyboard.press('Escape')
+report(await calibrationSurface.isVisible(), 'Esc never throws away drawn lines')
+await page.keyboard.press('Control+z')
+await page.locator('[data-calibration-row="1"]').click({ position: { x: 12, y: 12 } })
+await page.keyboard.press('Delete')
+report(await page.locator('[data-calibration-row]').count() === 1, 'Delete removes the selected line')
 await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+report(await calibrationSurface.count() === 0 && await scaleSource() === 'typed' && await widthField.inputValue() === '12.00 m', 'Cancel leaves the scale as it was')
+
+// Apply a stretched result: proportions and width change together
+await calibrateButton.click()
+await calibrationSurface.waitFor()
+await dragLine(.1, .2, .9, .2)
+await page.locator('[data-calibration-row="1"] input').fill('8')
+await page.locator('[data-calibration-add]').click()
+await dragLine(.5, .1, .5, .9)
+await page.locator('[data-calibration-row="2"] input').fill('6.6')
+await page.getByRole('button', { name: 'Correct image and apply' }).click()
+const correctedWidth = parseFloat(await widthField.inputValue())
+report(await scaleSource() === 'measured' && Math.abs(correctedWidth - 10) < .1, `correcting the image applies its scale (${correctedWidth} m)`)
+await calibrateButton.click()
+await calibrationSurface.waitFor()
+report(await statusCode() === 'good' && await page.locator('[data-calibration-row]').count() === 2 && await page.locator('[data-calibration-stretch]').count() === 0, 'saved measurements reopen and agree on the corrected image')
+await page.keyboard.press('Escape')
+report(await calibrationSurface.count() === 0, 'Esc closes calibration when nothing changed')
+
+// The same file again is a new image without a scale
+await upload.setInputFiles({ name: 'synthetic-floor-plan.png', mimeType: 'image/png', buffer: Buffer.from(floorPlanPng, 'base64') })
+await page.locator('[data-scale-source="none"]').waitFor()
+report(await detectionButton.isDisabled(), 'uploading an image again asks for its scale again')
+await widthField.fill('10 m')
+await widthField.press('Enter')
 await page.getByRole('button', { name: 'Automatic room detection' }).click()
 const workspace = page.locator('[data-floor-plan-workspace]')
 await workspace.waitFor()
@@ -214,6 +414,22 @@ await page.mouse.move(overlayBox.x + overlayBox.width * 0.5, overlayBox.y + over
 await page.mouse.up()
 await page.waitForTimeout(50)
 await notBusy()
+// Scale changes after detection: the correction session stays and the result is marked until it is detected again
+const outdated = page.locator('[data-scale-outdated]')
+await widthField.fill('11')
+await widthField.press('Enter')
+await outdated.waitFor()
+report(await undo.isEnabled() && await workspace.isVisible(), 'a new scale keeps the correction session and asks to detect again')
+await calibrateButton.click()
+await calibrationSurface.waitFor()
+report(await workspace.count() === 0, 'calibration replaces the correction surface instead of stacking on it')
+await page.keyboard.press('Escape')
+await workspace.waitFor()
+report(await outdated.isVisible() && await page.getByRole('navigation', { name: 'Build bar' }).count() === 0, 'closing calibration returns to the corrections with the notice still there')
+await widthField.fill('10')
+await widthField.press('Enter')
+await outdated.waitFor({ state: 'detached' })
+report(true, 'going back to the detected scale clears the notice')
 const board = overlay.locator('..')
 const beforeTransform = await board.getAttribute('style')
 const box = await workspace.boundingBox()
@@ -349,6 +565,50 @@ if (!outdoorGenerated) failures += 1
 const clean3d = !generated.referenceVisible && !generated.planView
 console.log(`${clean3d ? 'PASS' : 'FAIL'} generation hides the reference image and restores the angled 3D camera`)
 if (!clean3d) failures += 1
+
+// Phone: touch input, and units that follow Home Assistant (a fake live source, never a real home)
+const phone = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'en-US' })
+await phone.goto(BASE)
+await phone.waitForSelector('body[data-ready="1"]')
+await phone.evaluate(() => {
+  window.__homescape.setMode('edit')
+  // Phones show the edit card only on an empty floor, which is also the only place a plan can be generated
+  window.__homescape.getState().layout.addLevel({})
+})
+const openSheet = phone.locator('#panel-open-sheet')
+if (await openSheet.isVisible().catch(() => false)) await openSheet.tap()
+await phone.locator('input[type="file"][accept="image/png,image/jpeg"]').setInputFiles({ name: 'phone-plan.png', mimeType: 'image/png', buffer: Buffer.from(floorPlanPng, 'base64') })
+const phoneWidth = phone.locator('#reference-width')
+await phoneWidth.waitFor()
+const regional = await phoneWidth.inputValue()
+await phone.evaluate(() => window.__homescape.fakeLive())
+await phone.waitForFunction(() => document.querySelector('#reference-width')?.value === '10.00 m', null, { timeout: 5000 }).catch(() => {})
+const fromHome = await phoneWidth.inputValue()
+await phone.evaluate(() => window.__homescape.demo())
+await phone.waitForFunction(() => document.querySelector('#reference-width')?.value !== '10.00 m', null, { timeout: 5000 }).catch(() => {})
+report(regional.includes("'") && fromHome === '10.00 m' && await phoneWidth.inputValue() === regional, `automatic units follow Home Assistant and fall back to the region (${regional}, ${fromHome})`)
+await phone.getByRole('button', { name: 'Calibrate scale' }).tap()
+const phoneOverlay = phone.locator('[data-calibration-overlay]')
+await phoneOverlay.waitFor()
+await phone.waitForTimeout(150)
+const phoneBox = await phoneOverlay.boundingBox()
+const tap = (x, y) => phone.touchscreen.tap(phoneBox.x + phoneBox.width * x, phoneBox.y + phoneBox.height * y)
+await tap(.1, .3)
+await tap(.9, .3)
+const phoneLength = phone.locator('[data-calibration-row="1"] input')
+await phoneLength.waitFor()
+report(!await phoneLength.evaluate(node => node === document.activeElement), 'on touch two taps draw a line without opening the keyboard')
+await phoneLength.fill('8 m')
+const phoneApply = phone.getByRole('button', { name: 'Apply scale' })
+const reachable = await phoneApply.evaluate(node => {
+  const rect = node.getBoundingClientRect()
+  const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+  return rect.bottom <= innerHeight && rect.height >= 40 && (hit === node || node.contains(hit))
+})
+const overflow = await phone.evaluate(() => document.querySelector('[data-calibration]').scrollWidth > innerWidth)
+report(reachable && !overflow, 'on a phone the list and Apply stay reachable, with no sideways scrolling')
+await phoneApply.tap()
+report(await phone.locator('[data-scale-source="measured"]').count() === 1, 'a scale can be set entirely by touch')
 
 await browser.close()
 if (failures) process.exit(1)

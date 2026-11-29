@@ -1,17 +1,20 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Focus, Maximize2, Minus, Plus, X } from 'lucide-react'
 import { msg, t, tn } from '@/i18n'
 import { detectFloorPlan, DETECTION_PRESETS, inferredSpaceType, mergeDetectedRooms, type BoundaryEdit, type BoundaryTool, type DetectedSpaceType, type DetectionOptions, type DetectionPreset, type DetectedRoom } from '@/model/floorPlanDetection'
 import { useReferencePlan, type ReferencePlan } from '@/model/referencePlan'
+import { formatArea, formatLength, formatThickness, useUnits } from '@/model/units'
+import { HINGED_DOOR } from '@/model/catalog'
 import { buildFloorPlanImport, countOpeningCandidates, readOpeningMask, type FloorPlanImport, type OpeningCandidateCounts, type OpeningDiagnosticReason } from '@/model/floorPlanImport'
 import { activeLevel, useLayout } from '@/model/layoutStore'
-import { wallRuns } from '@/model/geometry'
+import { WALL_H, wallRuns } from '@/model/geometry'
 import { positive, worldToImage } from '@/model/floorPlanCoordinates'
 import { FloorPlanWorkspace } from './FloorPlanWorkspace'
-import { createFloorPlanEditorSession, rescaleDetectedRooms, useFloorPlanEditor, type CorrectionSnapshot } from '@/model/floorPlanEditor'
+import { createFloorPlanEditorSession, useFloorPlanEditor, type CorrectionSnapshot } from '@/model/floorPlanEditor'
 import { useView } from '@/scene/camera'
 import { kick, markShadows } from '@/scene/frame'
+import { useNight } from '@/scene/useNight'
 import { updateGeneratedDoor, validateFloorPlanImport } from '@/model/floorPlanReview'
 import { FloorPlanReadiness, GeneratedDoorEditor } from './GeneratedFloorPlanReview'
 
@@ -57,6 +60,10 @@ const PREVIEW_LAYER_LABEL: Record<PreviewLayer, string> = {
 interface Props {
   sessionKey: string
   plan: ReferencePlan
+  /** The plan's image as a data URL */
+  image: string
+  /** Another full-size surface (scale calibration) is open: keep everything, but show no surface of its own */
+  suspended?: boolean
   onClose: () => void
 }
 
@@ -119,8 +126,12 @@ function GeneratedGeometrySvg({ plan, preview, className, selectedItemId, onSele
 export function FloorPlanDetection({
   sessionKey,
   plan,
+  image,
+  suspended = false,
   onClose,
 }: Props) {
+ const units = useUnits()
+ const night = useNight()
  const [saved] = useState(() => useFloorPlanEditor.getState().sessions[sessionKey] ?? createFloorPlanEditorSession())
  const [preset, setPreset] =
   useState<DetectionPreset>(saved.preset)
@@ -132,11 +143,11 @@ export function FloorPlanDetection({
 
  const [options, setOptions] = useState(saved.options)
 
-  // Recalibration remounts this panel (its key includes the width). Regions are normalized, so keep the user's
-  // corrections and only bring metres up to date; the notice suggests detecting again for metre-based thresholds.
-  const [recalibrated] = useState(() => Boolean(saved.rooms && saved.referenceWidth && saved.referenceWidth !== plan.width))
-  const [rooms, setRooms] =
-    useState<DetectedRoom[] | null>(() => saved.rooms && saved.referenceWidth ? rescaleDetectedRooms(saved.rooms, saved.referenceWidth, plan.width) : saved.rooms)
+  // A new scale remounts this panel (its key includes it); applyReferenceScale has already brought the saved session's
+  // metric sizes along. The scale of the last detection stays, so an out-of-date result is known even after undo.
+  const [rooms, setRooms] = useState<DetectedRoom[] | null>(saved.rooms)
+  const [detectedScale, setDetectedScale] = useState(saved.detectedScale)
+  const outdated = rooms !== null && detectedScale !== null && (detectedScale.width !== plan.width || detectedScale.aspect !== plan.aspect)
     const [wallMask, setWallMask] = useState(saved.wallMask)
     const [showWalls, setShowWalls] = useState(saved.showWalls)
 
@@ -174,7 +185,6 @@ export function FloorPlanDetection({
   const [detectError, setDetectError] = useState('')
   const [skippedRegions, setSkippedRegions] = useState(0)
   const importRevision = useRef(0)
-  const referenceSnapshot = useRef({ image: plan.image, width: plan.width })
   const level = useLayout(activeLevel)
   // A result belongs to the exact data URL it was decoded from. This prevents
   // a slower previous detection from replacing counts for the current mask.
@@ -183,18 +193,18 @@ export function FloorPlanDetection({
   const validationIssues = importPreview ? validateFloorPlanImport(importPreview) : []
   const generationBlocked = validationIssues.some(issue => issue.severity === 'error')
   useEffect(() => {
-    useFloorPlanEditor.getState().save(sessionKey, { preset, options, rooms, wallMask, showWalls, selectedRoom, tool, thicknessM, snap, edits, roomEdits, history, activeOptions, mergeTarget, includeDoors, includeWindows, narrowOpenings, adaptiveDoorWidths, cleanGeometry, strictOpenings, workspaceOpen, referenceWidth: rooms ? plan.width : null })
-  }, [sessionKey, preset, options, rooms, wallMask, showWalls, selectedRoom, tool, thicknessM, snap, edits, roomEdits, history, activeOptions, mergeTarget, includeDoors, includeWindows, narrowOpenings, adaptiveDoorWidths, cleanGeometry, strictOpenings, workspaceOpen, plan.width])
+    useFloorPlanEditor.getState().save(sessionKey, { preset, options, rooms, wallMask, showWalls, selectedRoom, tool, thicknessM, snap, edits, roomEdits, history, activeOptions, mergeTarget, includeDoors, includeWindows, narrowOpenings, adaptiveDoorWidths, cleanGeometry, strictOpenings, workspaceOpen, detectedScale })
+  }, [sessionKey, preset, options, rooms, wallMask, showWalls, selectedRoom, tool, thicknessM, snap, edits, roomEdits, history, activeOptions, mergeTarget, includeDoors, includeWindows, narrowOpenings, adaptiveDoorWidths, cleanGeometry, strictOpenings, workspaceOpen, detectedScale])
   // Only a workspace that is really on screen hides the 3D toolbars and blocks 3D shortcuts (App.tsx). Switching floor
   // or home unmounts this panel, which releases it even though the session remembers the workspace for later.
   useEffect(() => {
-    if (!workspaceOpen) return
+    if (!workspaceOpen || suspended) return
     const store = useFloorPlanEditor.getState()
     store.setActiveWorkspace(sessionKey)
     return () => {
       if (useFloorPlanEditor.getState().activeWorkspace === sessionKey) useFloorPlanEditor.getState().setActiveWorkspace(null)
     }
-  }, [workspaceOpen, sessionKey])
+  }, [workspaceOpen, suspended, sessionKey])
   useEffect(() => {
     importRevision.current++
     // The preview is derived from every dependency below. Clear it atomically
@@ -205,14 +215,14 @@ export function FloorPlanDetection({
   // React's wheel listeners are passive (preventDefault is ignored and the page zooms): register a real one.
   useEffect(() => {
     const node = previewViewport.current
-    if (!node || !previewExpanded) return
+    if (!node || !previewExpanded || suspended) return
     const wheel = (event: WheelEvent) => {
       event.preventDefault()
       setPreviewScale(scale => Math.max(.25, Math.min(5, scale * Math.exp(-event.deltaY * (event.ctrlKey ? .01 : .0015)))))
     }
     node.addEventListener('wheel', wheel, { passive: false })
     return () => node.removeEventListener('wheel', wheel)
-  }, [previewExpanded, importPreview])
+  }, [previewExpanded, importPreview, suspended])
   useEffect(() => {
     if (!wallMask) return
     let cancelled = false
@@ -290,30 +300,16 @@ export function FloorPlanDetection({
     setActionsOpen(false)
   }
 
-  // Reference replacement or recalibration invalidates image coordinates.
-  useEffect(() => {
-    const previous = referenceSnapshot.current
-    referenceSnapshot.current = { image: plan.image, width: plan.width }
-    // Mounting can restore an existing memory-only session. Reset only when
-    // the already-mounted editor observes a genuinely different reference.
-    if (previous.image === plan.image && previous.width === plan.width) return
-    // This is prop-driven invalidation, not derived display state. Keeping old
-    // corrections would silently apply normalized points to a different image.
-    // oxlint-disable-next-line react/set-state-in-effect
-    setRooms(null); setWallMask(''); setSelectedRoom(null); setActiveOptions(null)
-    clearCorrections()
-    setSettingsOpen(true)
-  }, [plan.image, plan.width])
-
   function remember() {
     if (rooms === null) return
-    setHistory(previous => [...previous.slice(-11), { rooms, wallMask, edits, roomEdits }])
+    setHistory(previous => [...previous.slice(-11), { rooms, wallMask, edits, roomEdits, detectedScale }])
   }
 
   function undo() {
     const previous = history[history.length - 1]
     if (!previous) return
     setRooms(previous.rooms); setWallMask(previous.wallMask); setEdits(previous.edits)
+    setDetectedScale(previous.detectedScale)
     setRoomEdits(previous.roomEdits); setHistory(history.slice(0, -1))
     setSelectedRoom(null); setMergeTarget(null)
   }
@@ -351,7 +347,7 @@ export function FloorPlanDetection({
     const next = [...edits, edit]
     const result = await detectAsync(activeOptions, next)
     if (!result) return
-    remember(); setEdits(next); setRooms(result.rooms); setWallMask(result.wallMask); setSkippedRegions(result.skippedRegions ?? 0)
+    remember(); setEdits(next); setRooms(result.rooms); setDetectedScale({ width: plan.width, aspect: plan.aspect }); setWallMask(result.wallMask); setSkippedRegions(result.skippedRegions ?? 0)
     setRoomEdits(false); setSelectedRoom(null); setMergeTarget(null)
   }
 
@@ -362,6 +358,7 @@ export function FloorPlanDetection({
     const result = await detectAsync(used, [])
     if (!result) return
     setRooms(result.rooms)
+    setDetectedScale({ width: plan.width, aspect: plan.aspect })
     setWallMask(result.wallMask)
     setSkippedRegions(result.skippedRegions ?? 0)
     setSelectedRoom(null)
@@ -371,15 +368,10 @@ export function FloorPlanDetection({
     setWorkspaceOpen(true)
   }
 
-  const image = useMemo(
-    () => plan.image.toDataURL('image/png'),
-    [plan.image],
-  )
-
   return (
     <div className="grid gap-3 rounded-xl border border-line p-3">
 
-      {workspaceOpen && createPortal(<FloorPlanWorkspace
+      {workspaceOpen && !suspended && createPortal(<FloorPlanWorkspace
         plan={plan}
         image={image}
         wallMask={wallMask}
@@ -401,8 +393,8 @@ export function FloorPlanDetection({
         onReturn={() => setWorkspaceOpen(false)}
       />, document.body)}
 
-      {previewExpanded && importPreview && createPortal(
-        <section className="pointer-events-auto fixed bottom-0 left-0 top-16 z-[26] flex flex-col bg-ground/98 lg:right-(--panel)" aria-label={t('Generated room geometry preview')}>
+      {previewExpanded && !suspended && importPreview && createPortal(
+        <section data-night={night} className="pointer-events-auto fixed bottom-0 left-0 top-16 z-[26] flex flex-col bg-ground/98 text-ink lg:right-(--panel)" aria-label={t('Generated room geometry preview')}>
           <header className="flex items-center gap-2 border-b border-line bg-card px-4 py-3 shadow">
             <strong className="text-sm">{t('Preview 3D floor plan')}</strong>
             <div className="ml-auto flex rounded-lg border border-line bg-surface p-1" aria-label={t('Preview layers')}>
@@ -597,7 +589,7 @@ export function FloorPlanDetection({
       <label className="grid gap-1 text-xs">
         <div className="flex justify-between">
           <span>{t('Minimum wall length')}</span>
-          <span>{options.minWallLength.toFixed(2)} m</span>
+          <span>{formatLength(options.minWallLength, units)}</span>
         </div>
 
         <input
@@ -617,7 +609,7 @@ export function FloorPlanDetection({
   <div className="flex justify-between">
     <span>{t('Minimum wall thickness')}</span>
     <span>
-      {(options.minWallThickness * 100).toFixed(0)} cm
+      {formatThickness(options.minWallThickness, units)}
     </span>
   </div>
 
@@ -638,7 +630,7 @@ export function FloorPlanDetection({
       <label className="grid gap-1 text-xs">
         <div className="flex justify-between">
           <span>{t('Maximum doorway gap')}</span>
-          <span>{options.maxDoorGap.toFixed(2)} m</span>
+          <span>{formatLength(options.maxDoorGap, units)}</span>
         </div>
 
         <input
@@ -659,7 +651,7 @@ export function FloorPlanDetection({
     <span>{t('Maximum window gap')}</span>
 
     <span>
-      {options.maxWindowGap.toFixed(2)} m
+      {formatLength(options.maxWindowGap, units)}
     </span>
   </div>
 
@@ -685,7 +677,7 @@ export function FloorPlanDetection({
     </span>
 
     <span>
-      {(options.maxRepairGap * 100).toFixed(0)} cm
+      {formatThickness(options.maxRepairGap, units)}
     </span>
   </div>
 
@@ -737,7 +729,7 @@ export function FloorPlanDetection({
       <label className="grid gap-1 text-xs">
         <div className="flex justify-between">
           <span>{t('Minimum room area')}</span>
-          <span>{options.minRoomArea.toFixed(1)} m²</span>
+          <span>{formatArea(options.minRoomArea, units, 1)}</span>
         </div>
 
         <input
@@ -787,7 +779,7 @@ export function FloorPlanDetection({
         {detecting ? t('Detecting rooms…') : t('Detect rooms')}
       </button>
       {detectError && <p role="alert" className="text-xs text-orange-400">{detectError}</p>}
-      {recalibrated && rooms !== null && <p className="text-xs text-orange-400">{t('The reference scale changed. Room sizes were updated; detect again so wall and door thresholds use the new scale.')}</p>}
+      {outdated && <p data-scale-outdated role="status" className="text-xs text-orange-400">{t('The reference scale changed. Room sizes were updated; detect again so wall and door thresholds use the new scale.')}</p>}
 
       {rooms !== null && activeOptions !== null && (
         <div className="grid gap-2 rounded-lg border border-line p-2 text-xs">
@@ -800,7 +792,7 @@ export function FloorPlanDetection({
                   onChange={event => { setSelectedRoom(event.target.value ? Number(event.target.value) : null); setMergeTarget(null) }}
                   className="w-full rounded border border-line bg-card p-2">
                   <option value="">{t('Choose a room or click the preview')}</option>
-                  {rooms.map(room => <option key={room.id} value={room.id}>{room.name || t('Room {n}', { n: room.id })} · {room.area.toFixed(2)} m²</option>)}
+                  {rooms.map(room => <option key={room.id} value={room.id}>{room.name || t('Room {n}', { n: room.id })} · {formatArea(room.area, units)}</option>)}
                 </select>
               </label>
               <label className="grid gap-1">
@@ -895,13 +887,13 @@ export function FloorPlanDetection({
                   </span>
 
                   <span>
-                    {room.area.toFixed(2)} m²
+                    {formatArea(room.area, units)}
                   </span>
                 </div>
 
                 <div className="mt-1 opacity-80">
-                  {room.widthM.toFixed(2)} ×{' '}
-                  {room.depthM.toFixed(2)} m{(room.spaceType ?? inferredSpaceType(room.name)) !== 'indoor' ? ` · ${t(SPACE_LABEL[room.spaceType ?? inferredSpaceType(room.name)])}` : ''}
+                  {formatLength(room.widthM, units)} ×{' '}
+                  {formatLength(room.depthM, units)}{(room.spaceType ?? inferredSpaceType(room.name)) !== 'indoor' ? ` · ${t(SPACE_LABEL[room.spaceType ?? inferredSpaceType(room.name)])}` : ''}
                 </div>
               </button>
             ))}
@@ -929,7 +921,7 @@ export function FloorPlanDetection({
               <p className="opacity-70">{t('Select a generated door in the preview to adjust its type, width, hinge or opening direction.')}</p>
               {selectedGeneratedDoor && <GeneratedDoorEditor door={selectedGeneratedDoor} onChange={editGeneratedDoor} onClose={() => setSelectedGeneratedItemId(null)} />}
               <p>{tn(importPreview.rooms.length, '{count} room', '{count} rooms')} · {tn(importPreview.items.filter(i=>i.kind==='door'&&i.variant!=='opening').length, '{count} door', '{count} doors')} · {tn(importPreview.items.filter(i=>i.kind==='window').length, '{count} window', '{count} windows')} · {tn(importPreview.items.filter(i=>i.kind==='door'&&i.variant==='opening').length, '{count} doorless opening', '{count} doorless openings')}</p>
-              <p className="opacity-80">{t('Uses native 2.6 m walls. Review the generated geometry in the editor.')}{includeDoors && ` ${t('Standard doors are 1 m wide; narrower doors are optional. Adjust up to 1.2 m in the editor.')}`}</p>
+              <p className="opacity-80">{t('Uses native {height} walls. Review the generated geometry in the editor.', { height: formatLength(WALL_H, units) })}{includeDoors && ` ${t('Standard doors are {width} wide; narrower doors are optional. Adjust up to {max} in the editor.', { width: formatLength(HINGED_DOOR.def, units), max: formatLength(HINGED_DOOR.max, units) })}`}</p>
               {!!importPreview.virtualBoundaries && <p className="text-teal-400">{tn(importPreview.virtualBoundaries, '{count} virtual room boundary', '{count} virtual room boundaries')}</p>}
               {importPreview.unresolvedVirtualBoundary && <p className="text-orange-400">{t('Some virtual boundaries were not matched to a complete shared wall. Review the geometry before generation.')}</p>}
               <p className="opacity-70">{t('Grouped regions retain their shared room name. Use Erase before generation if a physical partition should be removed.')}</p>
@@ -937,7 +929,7 @@ export function FloorPlanDetection({
                 <summary className="cursor-pointer font-semibold text-orange-400">{t('{count} rejected or filtered opening candidates', { count: importPreview.openingDiagnostics.filter(entry=>entry.reason!=='accepted').length })} · {t('Details')}</summary>
                 <div className="mt-2 grid max-h-56 gap-2 overflow-y-auto">
                   {importPreview.openingDiagnostics.filter(entry=>entry.reason!=='accepted').map((entry,index)=><div key={`${entry.imageX}:${entry.imageY}:${index}`} className="rounded bg-card p-2">
-                    <p className="font-semibold">{t(OPENING_KIND_LABEL[entry.kind])} · {entry.widthM.toFixed(2)} × {entry.thicknessM.toFixed(2)} m · {Math.round(entry.imageX*100)}%, {Math.round(entry.imageY*100)}%</p>
+                    <p className="font-semibold">{t(OPENING_KIND_LABEL[entry.kind])} · {formatLength(entry.widthM, units)} × {formatThickness(entry.thicknessM, units)} · {Math.round(entry.imageX*100)}%, {Math.round(entry.imageY*100)}%</p>
                     <p className="opacity-80">{t(OPENING_REASON[entry.reason as Exclude<OpeningDiagnosticReason, 'accepted'>])}</p>
                   </div>)}
                 </div>
