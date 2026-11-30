@@ -9,13 +9,17 @@ import { moveReference, useReferencePlan } from './referencePlan'
  *
  * Data safety: a draft is only written after it was read successfully. Data this version cannot read is never overwritten
  * on its own, a write stops when another tab saved meanwhile, and whatever the user chooses to replace is kept as a copy
- * ("Other saved drafts"). A draft is deleted only when its reference was removed here.
+ * ("Other saved drafts"). A draft is deleted only when its reference was removed here, after a copy of it was kept.
  */
 
 const DB = 'homescape-floor-plans'
 const STORE = 'drafts'
 const SAVE_DELAY = 800
+/** Copies of versions the user did not choose: never deleted on their own */
 const KEPT = 'kept:'
+/** Copies of floor plans that were removed or replaced: the newest ones stay */
+const REMOVED = 'removed:'
+const MAX_REMOVED = 5
 
 interface DraftRecord {
   key: string
@@ -110,6 +114,40 @@ const keepCopy = (record: DraftRecord) => transact<boolean>('readwrite', (store,
   done(true)
 })
 
+/** One transaction: the older copies only go once the new one is stored */
+const keepRemovedCopy = (record: DraftRecord) => transact<boolean>('readwrite', (store, done) => {
+  store.put({ ...record, key: `${REMOVED}${uid('copy')}` })
+  const copies: { key: string; updatedAt: number }[] = []
+  const request = store.openCursor(IDBKeyRange.bound(REMOVED, `${REMOVED}\uffff`))
+  request.onsuccess = () => {
+    const cursor = request.result
+    if (cursor) {
+      const { key, updatedAt } = cursor.value as DraftRecord
+      copies.push({ key, updatedAt: Number(updatedAt) || 0 })
+      return cursor.continue()
+    }
+    for (const { key } of copies.sort((a, b) => b.updatedAt - a.updatedAt).slice(MAX_REMOVED)) store.delete(key)
+    done(true)
+  }
+})
+
+// ---- Persistent storage
+
+/** Whether the browser promised not to delete drafts on its own, such as when storage runs low; null until it is known */
+export const useDraftStorage = create<{ persistent: boolean | null }>(() => ({ persistent: null }))
+
+export async function checkPersistence() {
+  const persistent = await navigator.storage?.persisted?.().catch(() => false) ?? false
+  useDraftStorage.setState({ persistent })
+}
+
+/** Asks the browser to keep the drafts. Some browsers ask the user, so this only follows an upload. */
+export async function requestPersistence() {
+  if (useDraftStorage.getState().persistent) return
+  const persistent = await navigator.storage?.persist?.().catch(() => false) ?? false
+  useDraftStorage.setState({ persistent })
+}
+
 // ---- Saving, one operation at a time
 
 let queue: Promise<unknown> = Promise.resolve()
@@ -193,6 +231,16 @@ useFloorPlanEditor.subscribe((now, before) => watch(now.sessions, before.session
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) for (const key of [...timers.keys()]) run(key)
 })
+
+/**
+ * Keeps a copy of the floor plan that is open on a floor, before it is removed or replaced. Rejects when that fails: then
+ * nothing may be removed unless the user decides to do it without a copy.
+ */
+export async function keepBeforeRemoving(key: string): Promise<void> {
+  // Reads the plan now, not when the copy's turn in the queue comes
+  const record = await makeRecord(key)
+  if (record) await enqueue(() => keepRemovedCopy(record))
+}
 
 /** Puts an opened project on a floor, replacing what is there */
 export function placeProject(key: string, project: OpenedProject) {

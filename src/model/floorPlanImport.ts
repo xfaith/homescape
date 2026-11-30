@@ -8,6 +8,7 @@ import { imageToWorld } from './floorPlanCoordinates'
 import { regionRuns } from './floorPlanRegions'
 import { doorWidth, HINGED_DOOR, isSlidingDoor, isWallOpening, SLIDING_DOOR, STANDARD_DOOR_WALL_MIN, WALL_OPENING } from './catalog'
 import { t } from '@/i18n'
+import { UserError } from './userError'
 
 export interface FloorPlanImport {
   rooms: Room[]
@@ -120,10 +121,10 @@ export function fitDoorSwingCombination(rooms: Room[], fixedItems: Item[], doors
 // Native rooms are orthogonal. Never silently change the reference rotation.
 export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom[], mask: ImageData, options: OpeningOptions | boolean = false): FloorPlanImport {
   const turns = Math.round(plan.rotation / 90)
-  if (Math.abs(plan.rotation - turns * 90) > 0.01) throw new Error(t('Set reference rotation to a multiple of 90° before generating.'))
+  if (Math.abs(plan.rotation - turns * 90) > 0.01) throw new UserError(t('Set reference rotation to a multiple of 90° before generating.'))
   const depth = plan.width / plan.aspect
   const enabled: OpeningOptions=typeof options==='boolean'?{doors:options,windows:options}:options
-  if (!(plan.width > 0 && depth > 0 && Number.isFinite(depth))) throw new Error(t('Invalid reference scale.'))
+  if (!(plan.width > 0 && depth > 0 && Number.isFinite(depth))) throw new UserError(t('Invalid reference scale.'))
   const nx = Math.min(400, Math.max(1, Math.ceil(plan.width / 0.10)))
   const nz = Math.min(400, Math.max(1, Math.ceil(depth / 0.10)))
   const dx = plan.width / nx, dz = depth / nz
@@ -281,7 +282,7 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
     const space = r.spaceType ?? inferredSpaceType(r.name)
     return [{...main,id:uid('room'),name:r.name||t('Room {n}', { n: r.id }),floor:detectedSpaceFloor(space),...(space!=='indoor'?{type:'garden' as const}:{}),...(extra.length?{parts:extra}:{})}]
   })
-  if(rooms.length!==detected.length) throw new Error(t('Some detected rooms are too small to convert at this resolution.'))
+  if(rooms.length!==detected.length) throw new UserError(t('Some detected rooms are too small to convert at this resolution.'))
   // Virtual strokes split the detection flood fill, but native Room.open is
   // neighbor-wide. Only open a pair when EVERY shared run is covered by the
   // teal stroke; never silently remove an unrelated physical partition.

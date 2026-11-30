@@ -2,15 +2,16 @@ import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { t, tn } from '@/i18n'
 import { applyReferenceScale } from '@/model/floorPlanCalibration'
-import { placeProject, useDraftStatus } from '@/model/floorPlanDrafts'
+import { keepBeforeRemoving, placeProject, requestPersistence, useDraftStatus } from '@/model/floorPlanDrafts'
 import { useFloorPlanEditor } from '@/model/floorPlanEditor'
 import { readProjectFile } from '@/model/floorPlanProject'
 import { activeHomeId, activeLevel, useLayout } from '@/model/layoutStore'
 import { MAX_REFERENCE_WIDTH, MIN_REFERENCE_WIDTH, referenceKey, useReferencePlan, type ReferencePlan } from '@/model/referencePlan'
 import { formatLength, useUnits } from '@/model/units'
+import { errorText, UserError } from '@/model/userError'
 import { useView } from '@/scene/camera'
 import { FloorPlanDetection } from './FloorPlanDetection'
-import { DraftStatusLine, OtherDrafts, SaveProject } from './FloorPlanDraft'
+import { DraftStatusLine, DraftStorageNote, OtherDrafts, SaveProject } from './FloorPlanDraft'
 import { FloorCheck, GuideSteps } from './FloorPlanGuide'
 import { openStep } from './useFloorPlanGuide'
 import { LengthField, UnitPicker } from './LengthField'
@@ -31,7 +32,7 @@ function scaleText(plan: ReferencePlan) {
   }
 }
 
-/** Upload of an image or a saved project. Replacing existing work asks first. */
+/** Upload of an image or a saved project. Replacing existing work asks first and keeps a copy of it. */
 function PlanUpload({ planKey, hasPlan }: { planKey: string; hasPlan: boolean }) {
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState('')
@@ -41,17 +42,28 @@ function PlanUpload({ planKey, hasPlan }: { planKey: string; hasPlan: boolean })
     setWaiting(null)
     setBusy(true)
     setFailed('')
+    // Only once the new file was opened: a file that cannot be read changes nothing
+    const keep = async () => {
+      try {
+        await keepBeforeRemoving(planKey)
+      } catch (error) {
+        console.warn(error)
+        throw new UserError(t('A copy of the current floor plan could not be kept, so nothing was replaced. Save a project file, then remove the floor plan.'))
+      }
+    }
     try {
       if (file.type === 'application/json' || /\.json$/i.test(file.name)) {
         const project = await readProjectFile(file)
+        await keep()
         placeProject(planKey, { ...project, plan: { ...project.plan, open: true } })
       } else {
-        await useReferencePlan.getState().load(planKey, file)
+        await useReferencePlan.getState().load(planKey, file, keep)
       }
       const layout = useLayout.getState()
       if (referenceKey(activeHomeId(layout), activeLevel(layout)?.id ?? '') === planKey) useView.getState().setPlan(true)
+      void requestPersistence()
     } catch (error) {
-      setFailed(error instanceof Error && error.message ? error.message : t('Unable to load reference image. Use PNG, JPEG or WebP under 10 MB.'))
+      setFailed(errorText(error, t('This file could not be opened.')))
     } finally {
       setBusy(false)
     }
@@ -61,7 +73,7 @@ function PlanUpload({ planKey, hasPlan }: { planKey: string; hasPlan: boolean })
     <div className="grid grid-cols-1 gap-2">
       <input
         type="file"
-        accept="image/png,image/jpeg,image/webp,.json,application/json"
+        accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp,.json,application/json"
         disabled={busy}
         aria-label={t('Upload reference image')}
         className="w-full cursor-pointer rounded-lg border border-line p-2 text-xs file:mr-3 file:min-h-9 file:cursor-pointer file:rounded-lg file:border-0 file:bg-brand file:px-4 file:font-medium file:text-white"
@@ -75,7 +87,7 @@ function PlanUpload({ planKey, hasPlan }: { planKey: string; hasPlan: boolean })
       />
       <p className="text-[11px] text-ink-3">{t('PNG, JPEG or WebP image, or a saved project file')}</p>
       {waiting && <div data-replace-plan role="alert" className="grid gap-2 rounded-lg border border-warn/60 p-2 text-xs">
-        <p>{t('Replace the current floor plan with {name}? Its image, scale and corrections will be removed. Save a project file first to keep them.', { name: waiting.name })}</p>
+        <p>{t('Replace the current floor plan with {name}? A copy of it stays under Other saved drafts.', { name: waiting.name })}</p>
         <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={() => setWaiting(null)} className={secondary}>{t('Cancel')}</button>
           <button type="button" data-replace-confirm onClick={() => void open(waiting)} className={secondary}>{t('Replace')}</button>
@@ -143,15 +155,27 @@ function Alignment({ planKey, plan }: { planKey: string; plan: ReferencePlan }) 
   )
 }
 
+/** Removes the floor plan after keeping a copy. Without one (full storage, for example) the user decides again. */
 function RemovePlan({ planKey }: { planKey: string }) {
-  const [armed, setArmed] = useState(false)
-  return <button type="button" data-remove-reference onBlur={() => setArmed(false)} onClick={() => {
-    if (!armed) return setArmed(true)
+  const [state, setState] = useState<'idle' | 'armed' | 'busy' | 'no-copy'>('idle')
+  const remove = () => {
     useFloorPlanEditor.getState().remove(planKey)
     useReferencePlan.getState().remove(planKey)
-  }} className={`min-h-10 w-full rounded-lg px-2 text-[12px] font-semibold ${armed ? 'bg-miss text-white' : 'bg-miss-50 text-miss'}`}>
-    {armed ? t('Delete the floor plan and its draft? Click again') : t('Remove reference')}
-  </button>
+  }
+  return <>
+    {state === 'no-copy' && <p role="alert" className="text-[11px] text-miss">{t('A copy of this floor plan could not be kept. Save a project file first if you may need it again.')}</p>}
+    <button type="button" data-remove-reference={state} disabled={state === 'busy'} onBlur={() => setState(now => (now === 'armed' ? 'idle' : now))} onClick={() => {
+      if (state === 'idle') return setState('armed')
+      if (state === 'no-copy') return remove()
+      setState('busy')
+      keepBeforeRemoving(planKey).then(remove, (error: unknown) => {
+        console.warn(error)
+        setState('no-copy')
+      })
+    }} className={`min-h-10 w-full rounded-lg px-2 text-[12px] font-semibold disabled:opacity-40 ${state === 'idle' ? 'bg-miss-50 text-miss' : 'bg-miss text-white'}`}>
+      {state === 'idle' ? t('Remove reference') : state === 'no-copy' ? t('Remove without a copy') : t('Remove? A copy is kept. Click again')}
+    </button>
+  </>
 }
 
 /** Reference floor plan of the open floor: a four-step guide from an image to generated rooms */
@@ -207,7 +231,7 @@ export function ReferencePlanControls() {
         <RemovePlan key={`remove:${planId}`} planKey={planKey} />
       </>}
       <DraftStatusLine planKey={planKey} />
-      {plan && <p className="text-[11px] text-ink-3">{t('Drafts stay in this browser and are not synced. Undo steps are not saved.')}</p>}
+      {plan && <DraftStorageNote />}
       <OtherDrafts planKey={planKey} canOpen={!plan} />
     </div>
   )

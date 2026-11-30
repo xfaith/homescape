@@ -7,6 +7,7 @@ import { MIN_CROP, renderImage } from './floorPlanImage'
 import { affine, depthAt, IDENTITY, invert, isIdentity, UNIT_CORNERS, type Corners, type Projection } from './floorPlanProjection'
 import { regionRuns } from './floorPlanRegions'
 import { uid } from './ids'
+import { UserError } from './userError'
 import { decodeReference, imageHeaderSize, MAX_REFERENCE_WIDTH, MAX_TEXTURE_SIZE, MIN_REFERENCE_WIDTH, type ImageAdjustment, type ReferencePlan, type ScaleMeasurement, type ScaleSource } from './referencePlan'
 
 /*
@@ -26,6 +27,11 @@ const MAX_MASK_SIDE = 1024
 const MAX_ROOMS = 20_000
 const MAX_EDITS = 5000
 const MAX_PATH = 20_000_000
+/**
+ * Rooms never overlap, so together they cover the image (1000 x 1000) at most once. Three times leaves room for rounding;
+ * more only makes every later step slow, such as a crop.
+ */
+const MAX_TOTAL_AREA = 3_000_000
 /** Points may lie outside a cropped image, but not arbitrarily far */
 const FAR = 1000
 /** Image proportions: the header check allows sides of 1 to 16384 pixels */
@@ -43,7 +49,7 @@ export interface ProjectData {
 }
 
 /** 'newer' data comes from a later version of Homescape and must never be overwritten by this one */
-export class ProjectError extends Error {
+export class ProjectError extends UserError {
   code: 'unreadable' | 'newer'
   constructor(code: 'unreadable' | 'newer') {
     super(code === 'newer' ? t('This floor plan was saved by a newer version of Homescape. Update Homescape to open it.') : t('This floor plan file cannot be read.'))
@@ -175,6 +181,10 @@ function readSession(value: unknown): SessionData {
   const raw = object(value)
   const rooms = optional(raw.rooms, entry => list(entry, MAX_ROOMS, readRoom))
   if (rooms && new Set(rooms.map(room => room.id)).size !== rooms.length) return fail()
+  const excluded = list(raw.excluded, MAX_ROOMS, readRoom)
+  let covered = 0
+  for (const room of [...(rooms ?? []), ...excluded]) for (const [, , w, h] of regionRuns(room.regionPath)) covered += w * h
+  if (covered > MAX_TOTAL_AREA) return fail()
   return {
     preset: oneOf(raw.preset, PRESETS),
     // Version 1 always had a type chosen by the user
@@ -182,7 +192,7 @@ function readSession(value: unknown): SessionData {
     options: readOptions(raw.options),
     activeOptions: optional(raw.activeOptions, readOptions),
     rooms,
-    excluded: list(raw.excluded, MAX_ROOMS, readRoom),
+    excluded,
     wallMask: rooms ? readMask(raw.wallMask) : '',
     edits: list(raw.edits, MAX_EDITS, readEdit),
     roomEdits: flag(raw.roomEdits),

@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Focus, Minus, Plus, X } from 'lucide-react'
 import { msg, t } from '@/i18n'
-import { positive, worldToImage } from '@/model/floorPlanCoordinates'
+import { fitFloorPlan, positive, worldToImage } from '@/model/floorPlanCoordinates'
 import type { FloorPlanImport, OpeningDiagnosticReason } from '@/model/floorPlanImport'
 import { wallRuns } from '@/model/geometry'
 import type { ReferencePlan } from '@/model/referencePlan'
 import { useNight } from '@/scene/useNight'
 import { OPENING_REASON } from './floorPlanLabels'
+import { BOARD_WIDTH, isField, useFloorPlanViewport } from './useFloorPlanViewport'
 
 type PreviewLayer = 'reference' | 'corrected' | 'generated' | 'compare'
 
@@ -85,59 +86,37 @@ export function GeneratedFloorPlanPreview({ plan, image, wallMask, preview, sele
 }) {
   const night = useNight()
   const [layer, setLayer] = useState<PreviewLayer>('compare')
-  const [scale, setScale] = useState(1)
-  const viewport = useRef<HTMLDivElement | null>(null)
-  const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null)
-  // React's wheel listeners are passive (preventDefault is ignored and the page zooms): register a real one.
+  // The same board as in the editor: image, mask and geometry keep the image's proportions, so they always line up
+  const { viewport, transform, size, boardHeight, boardStyle, handlers, panMode, panning, fit, zoomCenter } = useFloorPlanViewport({
+    aspect: plan.aspect, image: plan.image, dragPan: 'all', onPinch: () => {},
+  })
+  // 100% is the whole plan
+  const whole = fitFloorPlan(size, { width: BOARD_WIDTH, height: boardHeight }, 36).scale
+
   useEffect(() => {
-    const node = viewport.current
-    if (!node) return
-    const wheel = (event: WheelEvent) => {
-      event.preventDefault()
-      setScale(previous => Math.max(.25, Math.min(5, previous * Math.exp(-event.deltaY * (event.ctrlKey ? .01 : .0015)))))
+    const down = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !isField(event.target)) onClose()
     }
-    node.addEventListener('wheel', wheel, { passive: false })
-    return () => node.removeEventListener('wheel', wheel)
-  }, [])
+    window.addEventListener('keydown', down)
+    return () => window.removeEventListener('keydown', down)
+  }, [onClose])
 
   return (
         <section data-night={night} className="pointer-events-auto fixed bottom-0 left-0 top-16 z-[26] flex flex-col bg-ground/98 text-ink lg:right-(--panel)" aria-label={t('Generated room geometry preview')}>
-          <header className="flex items-center gap-2 border-b border-line bg-card px-4 py-3 shadow">
+          <header className="flex flex-wrap items-center gap-2 border-b border-line bg-card px-4 py-3 shadow">
             <strong className="text-sm">{t('Preview 3D floor plan')}</strong>
             <div className="ml-auto flex rounded-lg border border-line bg-surface p-1" aria-label={t('Preview layers')}>
               {(Object.keys(PREVIEW_LAYER_LABEL) as PreviewLayer[]).map(value => <button key={value} type="button" aria-pressed={layer === value} onClick={() => setLayer(value)} className={`rounded px-2 py-1 text-xs ${layer === value ? 'bg-brand text-white' : ''}`}>{t(PREVIEW_LAYER_LABEL[value])}</button>)}
             </div>
-            <button type="button" title={t('Fit to view')} onClick={() => {
-              setScale(1)
-              const node = viewport.current
-              if (node) { node.scrollLeft = 0; node.scrollTop = 0 }
-            }} className="rounded-lg border border-line bg-surface p-2"><Focus size={16} /></button>
-            <button type="button" title={t('Zoom out')} onClick={() => setScale(previous => Math.max(.25, previous / 1.25))} className="rounded-lg border border-line bg-surface p-2"><Minus size={16} /></button>
-            <span className="w-12 text-center text-xs">{Math.round(scale * 100)}%</span>
-            <button type="button" title={t('Zoom in')} onClick={() => setScale(previous => Math.min(5, previous * 1.25))} className="rounded-lg border border-line bg-surface p-2"><Plus size={16} /></button>
-            <button type="button" title={t('Cancel preview')} onClick={onClose} className="rounded-lg bg-brand p-2 text-white"><X size={16} /></button>
+            <button type="button" title={t('Fit to view')} onClick={fit} className="rounded-lg border border-line bg-surface p-2"><Focus size={16} /></button>
+            <button type="button" title={t('Zoom out')} onClick={() => zoomCenter(1 / 1.25)} className="rounded-lg border border-line bg-surface p-2"><Minus size={16} /></button>
+            <span className="w-12 text-center text-xs">{Math.round((transform.scale / whole) * 100)}%</span>
+            <button type="button" title={t('Zoom in')} onClick={() => zoomCenter(1.25)} className="rounded-lg border border-line bg-surface p-2"><Plus size={16} /></button>
+            <button type="button" title={`${t('Cancel preview')} (Esc)`} aria-label={t('Cancel preview')} onClick={onClose} className="rounded-lg bg-brand p-2 text-white"><X size={16} /></button>
           </header>
-          <div ref={viewport} data-generated-preview-viewport className="relative flex-1 cursor-grab overflow-auto p-4 active:cursor-grabbing"
-            onPointerDown={event => {
-              if (event.button !== 0) return
-              const node = event.currentTarget
-              drag.current = { x: event.clientX, y: event.clientY, left: node.scrollLeft, top: node.scrollTop }
-            }}
-            onPointerMove={event => {
-              const from = drag.current
-              if (!from) return
-              // Capture only once the pointer really drags: capturing on press sends the click to this viewport
-              // instead of the generated door under the pointer, so doors could not be selected here.
-              if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
-                if (Math.hypot(event.clientX - from.x, event.clientY - from.y) < 4) return
-                event.currentTarget.setPointerCapture(event.pointerId)
-              }
-              event.currentTarget.scrollLeft = from.left - (event.clientX - from.x)
-              event.currentTarget.scrollTop = from.top - (event.clientY - from.y)
-            }}
-            onPointerUp={event => { drag.current = null; if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId) }}
-            onPointerCancel={() => { drag.current = null }}>
-            <div className="relative mx-auto h-full min-h-[500px] min-w-[700px] overflow-hidden rounded-xl bg-white shadow-2xl" style={{ width: `${scale * 100}%`, height: `${scale * 100}%` }}>
+          <div ref={viewport} data-generated-preview-viewport className={`relative flex-1 touch-none overflow-hidden ${panning ? 'cursor-grabbing' : panMode ? 'cursor-grab' : ''}`}
+            {...handlers} onContextMenu={event => event.preventDefault()}>
+            <div data-generated-preview-board className="absolute overflow-hidden bg-white shadow-2xl" style={boardStyle}>
               {(layer === 'reference' || layer === 'corrected' || layer === 'compare') && <img src={image} alt={t('Reference floor plan')} draggable={false} className={`absolute inset-0 h-full w-full ${layer === 'compare' ? 'opacity-40' : ''}`} />}
               {(layer === 'corrected' || layer === 'compare') && wallMask && <img src={wallMask} alt="" aria-hidden="true" draggable={false} className={`pointer-events-none absolute inset-0 h-full w-full ${layer === 'compare' ? 'opacity-30' : ''}`} />}
               {(layer === 'generated' || layer === 'compare') && <GeneratedGeometrySvg plan={plan} preview={preview} selectedItemId={selectedItemId} onSelectItem={onSelectItem} comparison={layer === 'compare'} className="absolute inset-0 h-full w-full" />}

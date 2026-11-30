@@ -12,6 +12,7 @@ import { buildFloorPlanImport, countOpeningCandidates, readOpeningMask, type Flo
 import { updateGeneratedDoor, validateFloorPlanImport } from '@/model/floorPlanReview'
 import { activeLevel, useLayout } from '@/model/layoutStore'
 import { useReferencePlan, type ReferencePlan } from '@/model/referencePlan'
+import { errorText } from '@/model/userError'
 import { useView } from '@/scene/camera'
 import { kick, markShadows } from '@/scene/frame'
 import { FloorPlanAreaAnswer } from './FloorPlanAreaAnswer'
@@ -154,7 +155,7 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
       }
       return jobs
     } catch (error) {
-      if (!isAbort(error)) setDetectError(t('Room detection failed: {reason}', { reason: error instanceof Error ? error.message : String(error) }))
+      if (!isAbort(error)) setDetectError(errorText(error, t('Room detection failed. Try again, or use another floor plan type.')))
       return null
     } finally {
       running.current = null
@@ -307,7 +308,7 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
       setPreviewOpen(true)
       openStep(sessionKey, 'review')
     } catch (error) {
-      if (revision === importRevision.current) setImportError(error instanceof Error ? error.message : String(error))
+      if (revision === importRevision.current) setImportError(errorText(error, t('The 3D preview could not be made. Detect rooms again and try once more.')))
     } finally {
       if (revision === importRevision.current) setImportBusy(false)
     }

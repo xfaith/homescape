@@ -28,6 +28,8 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   const auto = await import('/src/model/floorPlanAuto.ts')
   const cleanup = await import('/src/model/floorPlanCleanup.ts')
   const planGaps = await import('/src/model/floorPlanGaps.ts')
+  const strokeModel = await import('/src/model/floorPlanStrokes.ts')
+  const userErrors = await import('/src/model/userError.ts')
   const detector = await import('/src/model/floorPlanDetector.ts')
   const imageModel = await import('/src/model/floorPlanImage.ts')
   const regions = await import('/src/model/floorPlanRegions.ts')
@@ -510,6 +512,94 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   check(sliver.has('doorways', 151, 100) && !sliver.has('windows', 147, 50) && sliver.has('barrier', 147, 50) && untrimmed.has('windows', 151, 100), 'a thin edge along a wall is cut off an opening, so a door keeps its width')
   const evenWindow = guessCase(({ fill }) => fill('windows', 268, 60, 270, 110), ['trimOpenings'])
   check(evenWindow.has('windows', 269, 80), 'a window that is thin all along stays whole')
+
+  // Painted corrections: the same cells as testing every cell of every stroke, but no slower with many large ones
+  {
+    const { paintStrokes, STROKE_KIND } = strokeModel
+    const simple = (edits, width, height, metersPerPixel) => {
+      const painted = new Uint8Array(width * height)
+      for (const { tool, from, to, thicknessM } of edits) {
+        const ax = from.x * (width - 1), ay = from.y * (height - 1), dx = to.x * (width - 1) - ax, dy = to.y * (height - 1) - ay, squared = dx * dx + dy * dy
+        const radius = Math.max(1, Math.min(Math.max(width, height), thicknessM / metersPerPixel / 2))
+        for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+          const along = squared ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / squared)) : 0
+          if (Math.hypot(x - ax - along * dx, y - ay - along * dy) <= radius) painted[y * width + x] = STROKE_KIND[tool]
+        }
+      }
+      return painted
+    }
+    let seed = 7, different = 0
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    const tools = Object.keys(STROKE_KIND)
+    for (let round = 0; round < 250; round++) {
+      const width = 2 + Math.floor(random() * 90), height = 2 + Math.floor(random() * 70), scale = .01 + random() * .1
+      const point = () => { const spread = random() < .2 ? 12 : 1.5; return { x: .5 + (random() - .5) * spread, y: .5 + (random() - .5) * spread } }
+      const edits = Array.from({ length: 1 + Math.floor(random() * 5) }, () => {
+        const from = point(), to = point(), shape = random()
+        return { tool: tools[Math.floor(random() * tools.length)], from, to: shape < .2 ? { ...from } : shape < .4 ? { x: to.x, y: from.y } : shape < .6 ? { x: from.x, y: to.y } : to, thicknessM: random() < .1 ? 1e6 : random() * 1.2 }
+      })
+      const expected = simple(edits, width, height, scale), painted = paintStrokes(edits, width, height, scale)
+      if (expected.some((value, index) => value !== painted[index])) different++
+    }
+    check(different === 0 && paintStrokes([], 10, 10, .1) === null && !paintStrokes([{ tool: 'wall', from: { x: NaN, y: 0 }, to: { x: 1, y: 1 }, thicknessM: 1 }], 10, 10, .1).some(Boolean), `painted strokes cover exactly the right cells, later ones over earlier ones (${different} of 250 cases differ)`)
+    const began = performance.now()
+    paintStrokes(Array.from({ length: 5000 }, () => ({ tool: 'erase', from: { x: 0, y: 0 }, to: { x: 1, y: 1 }, thicknessM: 1e6 })), 1024, 1024, .01)
+    const took = performance.now() - began
+    check(took < 4000, `5000 strokes over the whole plan are painted in ${Math.round(took)} ms`)
+  }
+
+  // Project files that would only make every later step slow
+  {
+    const { history: _history, selectedRoom: _selected, tool: _tool, ...session } = editor.createFloorPlanEditorSession()
+    const asProject = (rooms, excluded = []) => ({
+      app: 'homescape-floor-plan', v: 2,
+      plan: { name: 'x', aspect: 1, width: 10, scaleSource: 'typed', measurements: [], scaleDraft: null, imageDraft: null, cornerDraft: null, step: 'review', x: 0, z: 0, rotation: 0, opacity: .6, toSource: projection.IDENTITY, imageWidth: 100, imageHeight: 100 },
+      session: { ...session, rooms, excluded },
+    })
+    const full = id => box(id, 0, 0, 1000, 1000)
+    const accepted = value => { try { projects.readProject(value); return true } catch { return false } }
+    check(accepted(asProject([full(1)], [full(1), full(2)])) && !accepted(asProject([1, 2, 3, 4].map(full))) && !accepted(asProject([full(1)], [1, 2, 3].map(full))), 'rooms that cover the plan many times over are refused, with a wide margin for real ones')
+    const tiny = Array.from({ length: 20_000 }, (_, i) => box(i + 1, (i % 200) * 5, Math.floor(i / 200) * 10, 4, 8))
+    const began = performance.now()
+    const carried = accepted(asProject(tiny)) && regions.carryRoomEdits(tiny, [], tiny)
+    const took = performance.now() - began
+    check(carried && carried.rooms.length === 20_000 && took < 6000, `20,000 small rooms are read and matched in ${Math.round(took)} ms`)
+  }
+
+  // Opening images: the content decides, and every refusal has a message for the user
+  {
+    const store = referencePlan.useReferencePlan
+    const small = document.createElement('canvas')
+    small.width = 40
+    small.height = 30
+    const bytes = await new Promise(resolve => small.toBlob(resolve, 'image/png'))
+    const result = async work => { try { await work(); return 'opened' } catch (error) { return error instanceof userErrors.UserError ? error.message : `NOT FOR USERS: ${error.message}` } }
+    const load = (type, parts = [bytes]) => result(() => store.getState().load('check:files', new File(parts, 'plan', { type })))
+    const untyped = await load(''), wrongType = await load('application/octet-stream')
+    const unreadable = await load('image/png', ['no image']), tooBig = await load('image/png', [new Uint8Array(31 * 1024 * 1024)])
+    /** Only the header of a PNG: its size is fine or not, but there is nothing to decode */
+    const header = (width, height) => {
+      const data = new Uint8Array(33), view = new DataView(data.buffer)
+      data.set([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10])
+      view.setUint32(8, 13)
+      view.setUint32(16, width)
+      view.setUint32(20, height)
+      return new Blob([data])
+    }
+    const phone = await result(() => referencePlan.decodeReference(header(8064, 6048))), scan = await result(() => referencePlan.decodeReference(header(14043, 9933)))
+    check(untyped === 'opened' && wrongType === 'opened', 'images open without a file type or with a wrong one')
+    check(/not a readable/.test(unreadable) && /under 30 MB/.test(tooBig) && /could not be opened/.test(phone) && /under 64 megapixels/.test(scan), `48 megapixel photos are not refused for their size, and every refusal says why (${phone})`)
+    let replaced = 0
+    const before = store.getState().plans['check:files']
+    const failing = await result(() => store.getState().load('check:files', new File([bytes], 'next.png'), async () => { replaced++; throw new userErrors.UserError('no copy') }))
+    await result(() => store.getState().load('check:files', new File(['no image'], 'bad.png'), async () => { replaced++ }))
+    check(failing === 'no copy' && replaced === 1 && store.getState().plans['check:files'] === before, 'a copy is only made once the new image was opened, and without it nothing is replaced')
+    store.getState().remove('check:files')
+    const { warn } = console
+    console.warn = () => {}
+    check(userErrors.errorText(new Error('technical'), 'For users') === 'For users' && userErrors.errorText(new userErrors.UserError('Translated'), 'x') === 'Translated' && new projects.ProjectError('unreadable') instanceof userErrors.UserError, 'only messages meant for users are shown')
+    console.warn = warn
+  }
 
   // Why a place is no room: a mask of 300 x 200 cells, 2 cm each, with walls 8 cells thick around the middle
   {
@@ -1054,6 +1144,14 @@ await previewDialog.getByRole('button', { name: 'Compare' }).click()
 const compareLayerSelected = await previewDialog.getByRole('button', { name: 'Compare' }).getAttribute('aria-pressed') === 'true'
 console.log(`${correctedLayerSelected && compareLayerSelected ? 'PASS' : 'FAIL'} preview switches between corrected detection and aligned comparison layers`)
 if (!correctedLayerSelected || !compareLayerSelected) failures += 1
+/** Corners of the plan on the screen: where the image has them, and where the generated geometry is drawn */
+const previewCorners = tab => tab.evaluate(() => {
+  const view = document.querySelector('[data-generated-preview-viewport]'), image = view.querySelector('img').getBoundingClientRect(), svg = view.querySelector('svg')
+  const at = (x, y) => new DOMPoint(x, y).matrixTransform(svg.getScreenCTM())
+  const first = at(0, 0), last = at(1000, svg.viewBox.baseVal.height)
+  return { off: Math.max(Math.abs(first.x - image.left), Math.abs(first.y - image.top), Math.abs(last.x - image.right), Math.abs(last.y - image.bottom)), aspect: image.width / image.height }
+})
+report((await previewCorners(page)).off < 1, 'the comparison lines up with the image')
 const previewContainsGeometry = await previewDialog.locator('[data-generated-geometry]').evaluate(svg => {
   const box = svg.getBBox(), view = svg.viewBox.baseVal
   return box.x >= view.x - 10 && box.y >= view.y - 10 && box.x + box.width <= view.x + view.width + 10 && box.y + box.height <= view.y + view.height + 10
@@ -1062,12 +1160,14 @@ console.log(`${previewContainsGeometry ? 'PASS' : 'FAIL'} generated geometry vie
 if (!previewContainsGeometry) failures += 1
 await previewDialog.getByTitle('Zoom in').click()
 const previewZoomed = await previewDialog.getByText('125%', { exact: true }).isVisible()
+const previewBoard = movablePreview.locator('[data-generated-preview-board]')
+const boardBeforePan = await previewBoard.getAttribute('style')
 const previewBox = await movablePreview.boundingBox()
 await page.mouse.move(previewBox.x + previewBox.width * .65, previewBox.y + previewBox.height * .65)
 await page.mouse.down()
 await page.mouse.move(previewBox.x + previewBox.width * .35, previewBox.y + previewBox.height * .35, { steps: 6 })
 await page.mouse.up()
-const previewPanned = await movablePreview.evaluate(node => node.scrollLeft > 0 || node.scrollTop > 0)
+const previewPanned = await previewBoard.getAttribute('style') !== boardBeforePan && (await previewCorners(page)).off < 1
 console.log(`${previewZoomed && previewPanned ? 'PASS' : 'FAIL'} generated geometry preview automatically opens and supports zoom plus drag-to-pan`)
 if (!previewZoomed || !previewPanned) failures += 1
 await previewDialog.getByTitle('Fit to view').click()
@@ -1088,7 +1188,9 @@ const readinessVisible = await readiness.isVisible()
 const generationEnabled = await page.getByRole('button', { name: 'Generate 3D floor plan' }).isEnabled()
 console.log(`${readinessVisible && generationEnabled ? 'PASS' : 'FAIL'} readiness report is shown and permits structurally valid generation`)
 if (!readinessVisible || !generationEnabled) failures += 1
-await previewDialog.getByTitle('Cancel preview').click()
+await page.keyboard.press('Escape')
+await previewDialog.waitFor({ state: 'detached', timeout: 3000 }).catch(() => {})
+report(await previewDialog.count() === 0 && await page.locator('[data-floor-plan-workspace]').isVisible() && await page.getByRole('button', { name: 'Generate 3D floor plan' }).isEnabled(), 'Escape closes only the 3D preview')
 await page.getByRole('button', { name: 'Generate 3D floor plan' }).click()
 const generated = await page.evaluate(async () => {
   const state = window.__homescape.getState().layout
@@ -1560,6 +1662,52 @@ await studio.close()
   await asking.close()
 }
 
+// The comparison of a tall plan, which was stretched to the window before
+{
+  const tallContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-GB' })
+  const tall = await tallContext.newPage()
+  await tall.goto(BASE)
+  await tall.waitForSelector('body[data-ready="1"]')
+  await tall.evaluate(() => { window.__homescape.setMode('edit'); window.__homescape.getState().layout.addLevel({}) })
+  const tallPlan = Buffer.from(await tall.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 900
+    canvas.height = 1200
+    const context = canvas.getContext('2d')
+    context.fillStyle = '#fff'
+    context.fillRect(0, 0, 900, 1200)
+    context.fillStyle = '#000'
+    for (const area of [[100, 100, 700, 20], [100, 1080, 700, 20], [100, 100, 20, 1000], [780, 100, 20, 1000], [100, 600, 700, 20]]) context.fillRect(...area)
+    return canvas.toDataURL('image/png').split(',')[1]
+  }), 'base64')
+  await tall.getByLabel('Upload reference image').setInputFiles({ name: 'tall.png', mimeType: 'image/png', buffer: tallPlan })
+  await tall.locator('[data-image-next]').click()
+  await tall.locator('#reference-width').fill('9 m')
+  await tall.locator('#reference-width').press('Enter')
+  await tall.locator('[data-continue-detect]').click()
+  await tall.locator('[data-plan-type="simple"]').click()
+  await tall.locator('[data-detect]').click()
+  await tall.waitForFunction(() => Object.values(window.__homescape.floorPlan().sessions)[0]?.rooms?.length === 2)
+  await tall.locator('[data-reference-plan] [data-guide-step="review"]').click()
+  await tall.getByRole('button', { name: 'Preview 3D floor plan' }).first().click()
+  await tall.locator('[data-generated-preview-viewport] svg').waitFor()
+  await tall.waitForTimeout(300)
+  const whole = await previewCorners(tall)
+  await tall.screenshot({ path: 'shots/floor-plan-compare.png' })
+  await tall.getByTitle('Zoom in').click()
+  await tall.mouse.move(500, 500)
+  await tall.mouse.wheel(0, -300)
+  await tall.waitForTimeout(200)
+  const zoomed = await previewCorners(tall)
+  await tall.setViewportSize({ width: 390, height: 844 })
+  await tall.waitForTimeout(400)
+  const onPhone = await previewCorners(tall)
+  const phoneControls = await tall.getByTitle('Cancel preview').evaluate(node => { const rect = node.getBoundingClientRect(); return rect.left >= 0 && rect.right <= innerWidth })
+  report([whole, zoomed, onPhone].every(entry => entry.off < 1 && Math.abs(entry.aspect - .75) < .01), `a tall plan keeps its proportions in the comparison, zoomed and on a phone (off by ${[whole, zoomed, onPhone].map(entry => entry.off.toFixed(1)).join(', ')} px)`)
+  report(phoneControls, 'on a phone the preview can be closed')
+  await tallContext.close()
+}
+
 // Drafts: saved in the browser, and never at the cost of data that is already there
 const context = await browser.newContext({ locale: 'en-GB', acceptDownloads: true })
 const openTab = async () => {
@@ -1688,7 +1836,8 @@ const stillThere = await tabG.locator('[data-reference-plan] [data-guide-step]')
 await removeButton.click()
 await tabG.waitForTimeout(1300)
 const afterRemove = await records(tabG)
-report(stillThere && !afterRemove.some(record => record.key === draftKey) && afterRemove.length > 0, 'removing a floor plan takes two clicks and leaves the kept copies alone')
+report(stillThere && !afterRemove.some(record => record.key === draftKey) && afterRemove.some(record => record.key.startsWith('kept:')), 'removing a floor plan takes two clicks and leaves the kept copies alone')
+report(afterRemove.filter(record => record.key.startsWith('removed:')).length === 1, 'a removed floor plan stays as a copy')
 const copies = afterRemove.length
 await tabG.locator('[data-other-drafts] summary').click()
 await tabG.locator('[data-other-drafts] [data-draft-open]').first().click()
@@ -1699,6 +1848,74 @@ await opened.first().waitFor()
 await tabG.waitForTimeout(1300)
 const afterOpen = await records(tabG)
 report(afterOpen.length === copies && afterOpen.some(record => record.key === draftKey), 'a kept copy can be opened on this floor and becomes its draft')
+
+// Replacing: the old plan stays as a copy, unless the new file cannot be opened
+{
+  const counts = async tab => { const all = await records(tab); return { removed: all.filter(record => record.key.startsWith('removed:')).length, kept: all.filter(record => record.key.startsWith('kept:')).length } }
+  const planName = tab => tab.evaluate(() => Object.values(window.__homescape.floorPlan().plans)[0]?.name)
+  const replaceWith = async (tab, file) => {
+    await tab.locator('[data-reference-plan] [data-guide-step="image"]').click()
+    if (await tab.locator('[data-image-editor]').count()) await tab.keyboard.press('Escape')
+    await tab.getByLabel('Upload reference image').setInputFiles(file)
+    await tab.locator('[data-replace-confirm]').click()
+  }
+  const start = await counts(tabG), startName = await planName(tabG)
+  await replaceWith(tabG, { name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('no image') })
+  await tabG.locator('[data-upload-error]').waitFor()
+  const afterBroken = await counts(tabG)
+  report(afterBroken.removed === start.removed && await planName(tabG) === startName, 'a file that cannot be opened replaces nothing and makes no copy')
+  for (let i = 1; i <= 6; i++) {
+    await replaceWith(tabG, { ...png, name: `plan-${i}.png` })
+    await tabG.waitForFunction(name => Object.values(window.__homescape.floorPlan().plans)[0]?.name === name, `plan-${i}.png`)
+    await tabG.waitForTimeout(150)
+  }
+  const afterMany = await counts(tabG), names = (await records(tabG)).filter(record => record.key.startsWith('removed:')).map(record => record.name).sort()
+  report(afterMany.removed === 5 && afterMany.kept === start.kept && names.join() === [1, 2, 3, 4, 5].map(n => `plan-${n}.png`).join(), `replaced floor plans stay as copies: the newest five, and conflict copies are never removed (${names})`)
+  const canOpenHere = await tabG.locator('[data-other-drafts] [data-draft-open]').count()
+  report(canOpenHere === 0 && /remove the current floor plan first/.test(await tabG.locator('[data-other-drafts]').textContent()), 'the list says how to open a copy while another floor plan is open')
+
+  // No copy can be stored: replacing is refused, and removing asks once more
+  await tabG.evaluate(() => {
+    const { put } = IDBObjectStore.prototype
+    IDBObjectStore.prototype.put = function (value) {
+      if (String(value.key).startsWith('removed:')) throw new DOMException('full', 'QuotaExceededError')
+      return put.apply(this, arguments)
+    }
+  })
+  await replaceWith(tabG, { ...png, name: 'refused.png' })
+  await tabG.locator('[data-upload-error]').waitFor()
+  report(await planName(tabG) === 'plan-6.png' && /nothing was replaced/.test(await tabG.locator('[data-upload-error]').textContent()), 'without a copy nothing is replaced')
+  await tabG.locator('[data-remove-reference="idle"]').click()
+  await tabG.locator('[data-remove-reference="armed"]').click()
+  const asksAgain = await tabG.locator('[data-remove-reference="no-copy"]').waitFor({ timeout: 5000 }).then(() => true, () => false)
+  const stillOpen = await planName(tabG) === 'plan-6.png'
+  await tabG.locator('[data-remove-reference="no-copy"]').click()
+  await tabG.waitForTimeout(1300)
+  report(asksAgain && stillOpen && await planName(tabG) === undefined && !(await records(tabG)).some(record => record.key === draftKey), 'removing without a copy needs another decision')
+}
+
+// Persistent storage: asked for after an upload, and the risk is named while the browser promised nothing
+for (const granted of [false, true]) {
+  const storageContext = await browser.newContext({ locale: 'en-GB' })
+  const tab = await storageContext.newPage()
+  await tab.addInitScript(answer => {
+    window.persistCalls = 0
+    let persistent = false
+    Object.defineProperty(navigator, 'storage', { configurable: true, value: { persisted: async () => persistent, persist: async () => { window.persistCalls++; return (persistent = answer) } } })
+  }, granted)
+  await tab.goto(BASE)
+  await tab.waitForSelector('body[data-ready="1"]')
+  await tab.evaluate(() => window.__homescape.setMode('edit'))
+  await tab.locator('[data-reference-plan]').waitFor()
+  await tab.waitForTimeout(500)
+  const early = await tab.evaluate(() => window.persistCalls)
+  await tab.getByLabel('Upload reference image').setInputFiles(png)
+  const note = tab.locator(`[data-draft-persistent="${granted}"]`)
+  const noteShown = await note.waitFor({ state: 'attached', timeout: 5000 }).then(() => true, () => false)
+  const warns = noteShown && /may delete drafts/.test(await note.textContent())
+  report(early === 0 && await tab.evaluate(() => window.persistCalls) === 1 && noteShown && warns === !granted, granted ? 'with persistent storage the note has no warning' : 'persistent storage is asked for after an upload, and without it the note warns')
+  await storageContext.close()
+}
 
 // Units everywhere: the same room in metres and in feet
 await tabG.evaluate(() => {

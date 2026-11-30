@@ -4,6 +4,7 @@ import { useFloorPlanEditor } from './floorPlanEditor'
 import type { Point2 } from './floorPlanCoordinates'
 import { IDENTITY, type Corners, type Projection } from './floorPlanProjection'
 import { uid } from './ids'
+import { UserError } from './userError'
 
 /** A line drawn on the image (normalized points) and its real length in metres; null until it is typed */
 export interface ScaleMeasurement {
@@ -76,20 +77,22 @@ type ReferenceSettings = Partial<
 interface ReferenceState {
   plans: Record<string, ReferencePlan>
 
-  load: (key: string, file: File) => Promise<void>
+  /** `beforeReplace` runs once the new image was opened; when it fails, nothing changes */
+  load: (key: string, file: File, beforeReplace?: () => Promise<void>) => Promise<void>
   update: (key: string, patch: ReferenceSettings) => void
   remove: (key: string) => void
   /** Puts a finished plan in place (a reopened draft or project) */
   put: (key: string, plan: ReferencePlan) => void
 }
 
-const MAX_FILE_SIZE = 10 * 1024 * 1024
+/** Photos of 48 and 50 megapixels have about 10 to 25 MB */
+const MAX_FILE_MB = 30
 export const MAX_TEXTURE_SIZE = 2048
 /**
  * Decoding happens at full size before the image is scaled down, so a small, highly compressed file of huge pixel
- * dimensions can take gigabytes. 40 megapixels (about 160 MB decoded) is far beyond any useful floor plan.
+ * dimensions can take gigabytes. 64 megapixels (about 256 MB decoded) are enough for the photos of current phones.
  */
-const MAX_PIXELS = 40_000_000
+const MAX_MEGAPIXELS = 64
 const MAX_SIDE = 16_384
 
 /**
@@ -151,19 +154,24 @@ export function imageHeaderSize(bytes: Uint8Array): { width: number; height: num
 /** Decodes an image after checking its size from the header, at most MAX_TEXTURE_SIZE per side */
 export async function decodeReference(file: Blob): Promise<{ canvas: HTMLCanvasElement; aspect: number }> {
   const size = imageHeaderSize(new Uint8Array(await file.arrayBuffer()))
-  if (!size || !size.width || !size.height) throw new Error(t('This file is not a readable PNG, JPEG or WebP image.'))
-  if (size.width > MAX_SIDE || size.height > MAX_SIDE || size.width * size.height > MAX_PIXELS) {
-    throw new Error(t('The image is too large ({width} × {height} pixels). Use an image under 40 megapixels.', { width: size.width, height: size.height }))
+  if (!size || !size.width || !size.height) throw new UserError(t('This file is not a readable PNG, JPEG or WebP image.'))
+  if (size.width > MAX_SIDE || size.height > MAX_SIDE || size.width * size.height > MAX_MEGAPIXELS * 1_000_000) {
+    throw new UserError(t('The image is too large ({width} × {height} pixels). Use an image under {limit} megapixels.', { width: size.width, height: size.height, limit: MAX_MEGAPIXELS }))
   }
-  const bitmap = await createImageBitmap(file)
+  // The browser's own message is in its language and says little
+  const damaged = () => new UserError(t('This image could not be opened. It may be damaged, or too large for this device.'))
+  const bitmap = await createImageBitmap(file).catch((error: unknown) => {
+    console.warn(error)
+    throw damaged()
+  })
   try {
-    if (!bitmap.width || !bitmap.height) throw new Error(t('This file is not a readable PNG, JPEG or WebP image.'))
+    if (!bitmap.width || !bitmap.height) throw damaged()
     const scale = Math.min(1, MAX_TEXTURE_SIZE / Math.max(bitmap.width, bitmap.height))
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.round(bitmap.width * scale))
     canvas.height = Math.max(1, Math.round(bitmap.height * scale))
     const context = canvas.getContext('2d')
-    if (!context) throw new Error(t('Unable to load reference image. Use PNG, JPEG or WebP under 10 MB.'))
+    if (!context) throw damaged()
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
     return { canvas, aspect: bitmap.width / bitmap.height }
   } finally {
@@ -180,15 +188,12 @@ export const useReferencePlan = create<ReferenceState>(
   (set) => ({
     plans: {},
 
-    load: async (key, file) => {
-      if (
-        !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) ||
-        file.size > MAX_FILE_SIZE
-      ) {
-        throw new Error(t('Unable to load reference image. Use PNG, JPEG or WebP under 10 MB.'))
-      }
+    load: async (key, file, beforeReplace) => {
+      // The kind of image comes from its content: some systems give files no type
+      if (file.size > MAX_FILE_MB * 1024 * 1024) throw new UserError(t('The file is too large. Use an image under {size} MB.', { size: MAX_FILE_MB }))
 
       const { canvas, aspect } = await decodeReference(file)
+      await beforeReplace?.()
       const plan: ReferencePlan = {
         id: uid('ref'),
         image: canvas,

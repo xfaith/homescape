@@ -1,5 +1,6 @@
 import { absorbLeftovers, closeLeaks, dropDoorsAlongWalls, interiorWindowsToDoors, trimOpenings, type DetectedPixels } from './floorPlanCleanup'
 import { analyzeBackground, darkOnLight } from './floorPlanPolarity'
+import { paintStrokes, STROKE_KIND } from './floorPlanStrokes'
 import type { ReferencePlan } from './referencePlan'
 import type { FloorMaterial } from './types'
 
@@ -1047,30 +1048,9 @@ if (options.suppressDetachedObjects) {
   // Draw manual corrections AFTER automatic expansion and repairs so an
   // erase cannot be silently filled again. Physical boundary kinds close
   // the room-segmentation mask; the classification is retained separately.
-  const manual = edits.length ? new Uint8Array(total) : null
+  const manual = paintStrokes(edits, width, height, metersPerPixel)
   if (manual) {
-    for (const edit of edits) {
-      const { from, to, thicknessM } = edit
-      if (![from.x, from.y, to.x, to.y, thicknessM].every(Number.isFinite) || thicknessM <= 0) continue
-      const clamp = (n: number) => Math.max(0, Math.min(1, n))
-      // Ends may lie outside a cropped image: moving them to its edge would change the stroke's direction
-      const ax = from.x * (width - 1), ay = from.y * (height - 1)
-      const bx = to.x * (width - 1), by = to.y * (height - 1)
-      const dx = bx - ax, dy = by - ay
-      const lengthSquared = dx * dx + dy * dy
-      const radius = Math.max(1, Math.min(Math.max(width, height), thicknessM / metersPerPixel / 2))
-      // Virtual strokes are flood-fill barriers, but encoded separately from physical walls for import.
-      const kind = edit.tool === 'wall' ? 1 : edit.tool === 'door' ? 2 : edit.tool === 'window' ? 3 : edit.tool === 'virtual' ? 5 : edit.tool === 'opening' ? 6 : edit.tool === 'outdoor' ? 7 : 4
-      for (let y = Math.max(0, Math.floor(Math.min(ay, by) - radius)); y <= Math.min(height - 1, Math.ceil(Math.max(ay, by) + radius)); y++) {
-        for (let x = Math.max(0, Math.floor(Math.min(ax, bx) - radius)); x <= Math.min(width - 1, Math.ceil(Math.max(ax, bx) + radius)); x++) {
-          const along = lengthSquared ? clamp(((x - ax) * dx + (y - ay) * dy) / lengthSquared) : 0
-          if (Math.hypot(x - ax - along * dx, y - ay - along * dy) > radius) continue
-          const index = y * width + x
-          manual[index] = kind
-          expanded[index] = kind === 4 ? 0 : 1
-        }
-      }
-    }
+    for (let index = 0; index < total; index++) if (manual[index]) expanded[index] = manual[index] === STROKE_KIND.erase ? 0 : 1
   }
 
   /** In pixels */

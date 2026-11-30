@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, Check, Download, FolderOpen, Trash2 } from 'lucide-react'
 import { currentLang, t } from '@/i18n'
-import { deleteOtherDraft, keepThisVersion, loadDraft, openOtherDraft, openStoredVersion, otherDrafts, retrySave, useDraftStatus, type OtherDraft } from '@/model/floorPlanDrafts'
+import { checkPersistence, deleteOtherDraft, keepThisVersion, loadDraft, openOtherDraft, openStoredVersion, otherDrafts, retrySave, useDraftStatus, useDraftStorage, type OtherDraft } from '@/model/floorPlanDrafts'
 import { useFloorPlanEditor } from '@/model/floorPlanEditor'
 import { projectFile } from '@/model/floorPlanProject'
 import { activeHomeId, useLayout } from '@/model/layoutStore'
 import { referenceKey, useReferencePlan } from '@/model/referencePlan'
+import { errorText } from '@/model/userError'
 
 const button = 'flex min-h-10 min-w-0 items-center justify-center gap-2 rounded-lg border border-line px-2 font-semibold'
 
@@ -63,7 +64,19 @@ export function DraftStatusLine({ planKey }: { planKey: string }) {
   )
 }
 
-/** Drafts of removed floors and kept copies; only looked up when opened */
+/** Where drafts are, and that the browser may delete them unless it promised not to */
+export function DraftStorageNote() {
+  const persistent = useDraftStorage(s => s.persistent)
+  useEffect(() => { void checkPersistence() }, [])
+  return (
+    <p data-draft-persistent={String(persistent)} className="text-[11px] text-ink-3">
+      {t('Drafts stay in this browser and are not synced. Undo steps are not saved.')}
+      {persistent === false && ` ${t('The browser may delete drafts, for example when storage is low. Save a project file to keep your work safe.')}`}
+    </p>
+  )
+}
+
+/** Drafts of removed floors, removed floor plans and kept copies; only looked up when opened */
 export function OtherDrafts({ planKey, canOpen }: { planKey: string; canOpen: boolean }) {
   // Not homesOf: it can return a new array every time, which a store selector must not do
   const homes = useLayout(s => s.homes)
@@ -90,7 +103,7 @@ export function OtherDrafts({ planKey, canOpen }: { planKey: string; canOpen: bo
   const act = (work: Promise<unknown>) => {
     setFailed('')
     setArmed('')
-    work.catch((error: unknown) => setFailed(error instanceof Error ? error.message : String(error))).finally(() => setVersion(v => v + 1))
+    work.catch((error: unknown) => setFailed(errorText(error, t('This draft could not be opened or deleted. Try again.')))).finally(() => setVersion(v => v + 1))
   }
   return (
     <details data-other-drafts={drafts.length} className="rounded-lg border border-line p-2 text-xs">
@@ -102,6 +115,7 @@ export function OtherDrafts({ planKey, canOpen }: { planKey: string; canOpen: bo
           <button type="button" data-draft-delete title={t('Delete')} aria-label={t('Delete')} onClick={() => (armed === draft.key ? act(deleteOtherDraft(draft.key)) : setArmed(draft.key))}
             className={`grid min-h-10 min-w-10 place-items-center rounded-lg border px-1 ${armed === draft.key ? 'border-miss bg-miss text-white' : 'border-line text-ink-3'}`}>{armed === draft.key ? t('Delete?') : <Trash2 size={15} />}</button>
         </div>)}
+        {!canOpen && <p className="text-ink-3">{t('To open one here, remove the current floor plan first. A copy of it is kept.')}</p>}
         {failed && <p role="alert" className="text-miss">{failed}</p>}
       </div>
     </details>

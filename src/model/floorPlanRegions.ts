@@ -88,10 +88,18 @@ export function carryRoomEdits(previous: DetectedRoom[], excluded: DetectedRoom[
   })
 
   const stillExcluded: DetectedRoom[] = []
+  const claimed = new Map<number, typeof found>() // piece -> the new regions that match it best
+  for (const entry of found) {
+    const entries = claimed.get(entry.best)
+    if (entries) entries.push(entry)
+    else claimed.set(entry.best, [entry])
+  }
+  const areas = new Map<number, number>() // owner -> area of its pieces
+  for (const piece of pieces) areas.set(piece.owner, (areas.get(piece.owner) ?? 0) + piece.area)
   const members = new Map<number, typeof found>() // owner -> its new regions
   const fresh: { entry: (typeof found)[number]; from: DetectedRoom | null }[] = []
   pieces.forEach((piece, index) => {
-    const claims = found.filter(entry => entry.best === index).sort((a, b) => b.shared.get(index)! - a.shared.get(index)!)
+    const claims = (claimed.get(index) ?? []).sort((a, b) => b.shared.get(index)! - a.shared.get(index)!)
     if (piece.owner < 0) {
       for (const entry of claims) {
         if (entry.shared.get(index)! >= entry.area * 0.5) stillExcluded.push(entry.room)
@@ -102,7 +110,11 @@ export function carryRoomEdits(previous: DetectedRoom[], excluded: DetectedRoom[
     // The largest part of a piece keeps its place; the others were split off and become rooms of their own
     claims.forEach((entry, i) => {
       if (i) fresh.push({ entry, from: previous[piece.owner] })
-      else members.set(piece.owner, [...(members.get(piece.owner) ?? []), entry])
+      else {
+        const entries = members.get(piece.owner)
+        if (entries) entries.push(entry)
+        else members.set(piece.owner, [entry])
+      }
     })
   })
   for (const entry of found) if (entry.best < 0) fresh.push({ entry, from: null })
@@ -115,17 +127,17 @@ export function carryRoomEdits(previous: DetectedRoom[], excluded: DetectedRoom[
       if (before.name) lost.push(before.name)
       return
     }
-    let beforeArea = 0, common = 0
+    const beforeArea = areas.get(owner) ?? 0
+    let common = 0
     let swallowed = false
-    pieces.forEach((piece, index) => {
-      if (piece.owner === owner) beforeArea += piece.area
-      for (const part of parts) {
-        const cells = part.shared.get(index) ?? 0
+    for (const part of parts) {
+      for (const [index, cells] of part.shared) {
+        const piece = pieces[index]
         if (piece.owner === owner) common += cells
         // The wall to another room the user had edited is gone: which name is right?
-        else if (piece.owner >= 0 && edited(previous[piece.owner]) && cells > piece.area * 0.5) swallowed = true
+        else if (piece.owner >= 0 && cells > piece.area * 0.5 && edited(previous[piece.owner])) swallowed = true
       }
-    })
+    }
     const afterArea = parts.reduce((sum, part) => sum + part.area, 0)
     const merged = parts.map(part => part.room).reduce(mergeDetectedRooms)
     const guess = edited(before) && common < (beforeArea + afterArea - common) * CLEAR_MATCH

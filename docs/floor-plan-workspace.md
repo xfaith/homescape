@@ -25,7 +25,7 @@ The 2D workspace is a presentation layer over the existing reference-image detec
 
 Only `activeWorkspace` (set while a large surface is really on screen) hides the 3D toolbars and turns off the app's global shortcuts (`App.tsx > useShortcuts`, `floorPlanWorkspaceActive`). Switching floor or home unmounts the panel and releases it, so the 3D editor is never left hidden behind nothing. The surfaces are portals in `document.body`, outside the app element that carries the theme, so each sets `data-night` itself.
 
-Images are checked before decoding: `imageHeaderSize` reads the PNG, JPEG or WebP header, and images over 40 megapixels or 16384 px per side are refused (a small, highly compressed file could otherwise take gigabytes to decode). A WebP file can state its size twice, for the whole image and for the frame: the larger one counts. Animated WebP files are refused.
+Images are checked before decoding: `imageHeaderSize` reads the PNG, JPEG or WebP header, and images over 64 megapixels or 16384 px per side are refused (a small, highly compressed file could otherwise take gigabytes to decode). 64 megapixels take about 256 MB and allow the 48 and 50 megapixel photos of current phones; files may have up to 30 MB. The header decides what kind of image a file is, not its type, which some systems leave empty. A WebP file can state its size twice, for the whole image and for the frame: the larger one counts. Animated WebP files are refused.
 
 Tests read this state through `window.__homescape.floorPlan()`. They never import the stores: after a hot reload an import can be a second, empty copy.
 
@@ -111,9 +111,16 @@ A floor plan is saved in the browser (IndexedDB `homescape-floor-plans`, one dra
 - Data that cannot be read, or that comes from a newer version, is never overwritten on its own. New work is not saved until the user chooses to replace it, and the old draft then stays as a copy.
 - Each save checks, in the same transaction, that the stored version (`rev`) is the one this tab knows. Otherwise the user chooses between the two versions, and the other one stays as a copy.
 - Data is checked with `readProject` before it is saved too, so nothing is stored that could not be opened again. When you add a field, give it a range that covers every value the app can produce. To change the format, raise `PROJECT_VERSION` and convert older versions when reading. Version 2 stores `toSource` as a projection; version 1 (six numbers) is converted when it is opened and saved as version 2 with the next change.
+- Before a floor plan is replaced or removed, a copy of it is stored (`keepBeforeRemoving`, key `removed:`). Replacing makes the copy only after the new file was opened, and replaces nothing when the copy fails. Removing then asks once more whether to go on without a copy. The newest five of these copies stay. Copies from a conflict (`kept:`) are never deleted on their own.
 - A draft is deleted only when its reference is removed (two clicks). A plan that moves to another floor is stored there before its old draft is deleted. Drafts of removed floors and kept copies are under "Other saved drafts".
 
-Everything that is read back is untrusted: a project file can come from anyone. Every field is checked for type and range, region paths may only contain the detector's own rectangles with a bounded total area, and images must be embedded PNGs whose header size is checked before decoding. The mask is used as an image address, so any other address is refused and opening a file never loads anything from elsewhere.
+Browsers may delete stored data, for example when space is low. After an upload, Homescape asks for persistent storage (`requestPersistence`; some browsers ask the user, so never without an upload). The browser can refuse, and the request is not available on pages without HTTPS; the panel then recommends a project file.
+
+Everything that is read back is untrusted: a project file can come from anyone. Every field is checked for type and range, region paths may only contain the detector's own rectangles with a bounded area, all rooms and excluded regions together may cover the image at most three times (real ones never overlap; saving uses the same check, so a limit must never refuse real work), and images must be embedded PNGs whose header size is checked before decoding. The mask is used as an image address, so any other address is refused and opening a file never loads anything from elsewhere.
+
+Limits per entry are not enough: work must not grow with the number of entries times their size. `paintStrokes` (`floorPlanStrokes.ts`) goes from the last stroke to the first and skips cells that are painted already, and `carryRoomEdits` only looks at regions that share area. Both give exactly the same results as the simple versions they replaced.
+
+Messages for the user are translated and thrown as a `UserError`; `errorText` shows a general message for any other error and writes the details to the console. Never show `error.message` directly: it can be the browser's own text.
 
 ## Coordinate invariant
 
@@ -136,7 +143,7 @@ The workspace overlay and the generated preview both use a 1000-unit width and a
 - Outdoor boundary strokes are physical enclosure edges. A closed lime boundary creates a detected region classified as a roofless patio by default; its room actions can change it to garden or lawn.
 - `Ctrl/Cmd+Z` restores the previous correction snapshot.
 - Escape first cancels a stroke in progress, then closes the explanation of an area, then works like **Return to 3D**, which hides the workspace without clearing its session.
-- Preparing the generated geometry automatically opens a central review surface while leaving generation settings in the inspector. The review surface supports fit, wheel/button zoom and drag-to-pan, and draws each hinged door's selected swing direction.
+- Preparing the generated geometry automatically opens a central review surface while leaving generation settings in the inspector. The review surface uses the same viewport as the editor (`useFloorPlanViewport`: fit, wheel, pinch and button zoom, drag to pan), so image, mask and geometry always keep the image's proportions and line up. Escape closes it. It draws each hinged door's selected swing direction.
 
 ## Generated-plan review
 
