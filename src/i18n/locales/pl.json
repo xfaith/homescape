@@ -2156,5 +2156,22 @@
  "Top left corner of the plan": "Lewy górny róg planu",
  "Top right corner of the plan": "Prawy górny róg planu",
  "Wall color": "Kolor ścian",
- "Which result looks right?": "Który wynik jest prawidłowy?"
+ "Which result looks right?": "Który wynik jest prawidłowy?",
+ "This area is closed, but at {area} it is too small to be a room. If it belongs to the room next to it, erase what separates them.": "Ten obszar jest zamknięty, ale {area} to za mało na pokój. Jeśli należy do sąsiedniego pokoju, usuń gumką to, co je dzieli.",
+ "This area ({area}) is closed, but too narrow to be a room. If it belongs to the room next to it, erase what separates them.": "Ten obszar ({area}) jest zamknięty, ale zbyt wąski na pokój. Jeśli należy do sąsiedniego pokoju, usuń gumką to, co je dzieli.",
+ "This area ({area}) is closed, but too irregular to be a room. Erase walls that are not real, or add missing ones.": "Ten obszar ({area}) jest zamknięty, ale zbyt nieregularny na pokój. Usuń gumką ściany, których nie ma, lub dodaj brakujące.",
+ "Why is this not a room?": "Dlaczego to nie jest pokój?",
+ "This area ({area}) is open at {count} marked gaps, so it counts as outside. Close them all to make it a room.": {"one": "Ten obszar ({area}) jest otwarty w {count} zaznaczonej luce, więc jest traktowany jako teren na zewnątrz. Zamknij lukę, aby powstał pokój.", "few": "Ten obszar ({area}) jest otwarty w {count} zaznaczonych lukach, więc jest traktowany jako teren na zewnątrz. Zamknij je wszystkie, aby powstał pokój.", "many": "Ten obszar ({area}) jest otwarty w {count} zaznaczonych lukach, więc jest traktowany jako teren na zewnątrz. Zamknij je wszystkie, aby powstał pokój.", "other": "Ten obszar ({area}) jest otwarty w {count} zaznaczonych lukach, więc jest traktowany jako teren na zewnątrz. Zamknij je wszystkie, aby powstał pokój."},
+ "A room needs at least {area}.": "Pokój musi mieć co najmniej {area}.",
+ "You left this room out. It stays left out when you detect rooms again.": "Ten pokój został przez Ciebie wykluczony. Pozostanie wykluczony po ponownym wykryciu pokoi.",
+ "Bring this room back": "Przywróć ten pokój",
+ "This place is marked as a wall or an opening. If it is neither, such as furniture, remove it with Erase.": "To miejsce jest oznaczone jako ściana lub otwór. Jeśli nie jest żadnym z nich, na przykład jest meblem, usuń je narzędziem Gumka.",
+ "This area is closed and should be a room. Detect rooms again.": "Ten obszar jest zamknięty i powinien być pokojem. Wykryj pokoje ponownie.",
+ "This area is outside, or too much of its outline is open to mark single gaps. Add the missing walls, or trace a patio or garden with Outdoor boundary. If many walls are missing, try another floor plan type.": "Ten obszar jest na zewnątrz albo jego obrys jest zbyt otwarty, aby zaznaczyć pojedyncze luki. Dodaj brakujące ściany lub obrysuj taras albo ogród narzędziem Granica zewnętrzna. Jeśli brakuje wielu ścian, wypróbuj inny typ planu.",
+ "Gap {n}: {width} wide": "Luka {n}: szerokość {width}",
+ "Show on plan": "Pokaż na planie",
+ "Close gap {n} with:": "Zamknij lukę {n} za pomocą:",
+ "Close the gap with:": "Zamknij lukę za pomocą:",
+ "You can also paint over the gap yourself. Undo takes it back.": "Możesz też samodzielnie zamalować lukę. Cofnij przywraca poprzedni stan.",
+ "Is a room missing? Click that place on the plan to see why.": "Brakuje pokoju? Kliknij to miejsce na planie, aby zobaczyć dlaczego."
 }

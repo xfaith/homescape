@@ -48,6 +48,10 @@ const WALL_SHARE = 0.6
 
 /** Widest gaps that are closed to keep a room inside (m), in this order: the narrowest ones that are enough win */
 const LEAK_STEPS = [1.4, 2.4, 3.6]
+/** Longest drawn piece of wall that is too short to be found by itself, such as the one between a corner and a door (m) */
+const LEAK_JOINT = 0.3
+/** Share of such a gap that must be drawn as dark as a wall */
+const JOINT_DRAWN = 0.7
 /** Wall needed on both sides of such a gap, along it (m) */
 const LEAK_WALL = 0.12
 /** A closed gap without drawn lines is a door up to this width (m), else a window */
@@ -135,13 +139,15 @@ function hardCells({ width, height, structural, manual, radius }: DetectedPixels
  * A single open gap in the outer wall, such as open French doors or a window drawn in a light color, makes everything
  * behind it part of the outside. Closes gaps between two pieces of wall in one line when that turns open space into a
  * room that is mostly surrounded by walls. `evidence` marks drawn lines, which make a gap a window.
+ * First come short gaps that are drawn as dark as a wall (`dark`): those are walls, also beside a corner.
  */
-export function closeLeaks(pixels: DetectedPixels, evidence: Uint8Array, isRoom: (area: number, width: number, height: number) => boolean): void {
-  const { width, height, metersPerPixel, barrier, windows, doorways, repairs, manual } = pixels
+export function closeLeaks(pixels: DetectedPixels, evidence: Uint8Array, dark: Uint8Array, isRoom: (area: number, width: number, height: number) => boolean): void {
+  const { width, height, metersPerPixel, barrier, structural, windows, doorways, repairs, manual } = pixels
   const total = width * height
   const minWall = Math.max(3, Math.round(LEAK_WALL / metersPerPixel))
   const depth = Math.max(3, Math.ceil(MAX_DEPTH / metersPerPixel))
-  for (const step of LEAK_STEPS) {
+  for (const step of [LEAK_JOINT, ...LEAK_STEPS]) {
+    const joint = step === LEAK_JOINT
     const maxGap = Math.round(step / metersPerPixel)
     const regions = findRegions(pixels)
     const gaps: { cells: number[]; box: Box; across: boolean }[] = []
@@ -171,7 +177,13 @@ export function closeLeaks(pixels: DetectedPixels, evidence: Uint8Array, isRoom:
           let end = p
           while (end + 1 < length && barrier[at(line, end + 1)]) end++
           const gap = p - wallEnd - 1
-          if (wallEnd >= 0 && gap > 1 && gap <= maxGap && wallEnd - wallStart + 1 >= minWall && end - p + 1 >= minWall && runsAlong(line, wallEnd, -1) && runsAlong(line, p, 1)) {
+          const inLine = () => wallEnd - wallStart + 1 >= minWall && end - p + 1 >= minWall && runsAlong(line, wallEnd, -1) && runsAlong(line, p, 1)
+          const drawn = () => {
+            let count = 0
+            for (let q = wallEnd + 1; q < p; q++) count += dark[at(line, q)]
+            return count >= gap * JOINT_DRAWN
+          }
+          if (wallEnd >= 0 && gap > (joint ? 0 : 1) && gap <= maxGap && (joint ? drawn() : inLine())) {
             let open = true
             for (let q = wallEnd + 1; q < p && open; q++) open = regions.outside[regions.labels[at(line, q)]] && !manual?.[at(line, q)]
             if (open) for (let q = wallEnd + 1; q < p; q++) candidates[at(line, q)] = 1
@@ -198,7 +210,7 @@ export function closeLeaks(pixels: DetectedPixels, evidence: Uint8Array, isRoom:
           }
         }
         const long = across ? box.y1 - box.y0 : box.x1 - box.x0, short = across ? box.x1 - box.x0 : box.y1 - box.y0
-        if (short > 0 && short <= depth && long > short) gaps.push({ cells, box, across })
+        if (short > 0 && short <= depth && (joint || long > short)) gaps.push({ cells, box, across })
       }
     }
 
@@ -244,6 +256,10 @@ export function closeLeaks(pixels: DetectedPixels, evidence: Uint8Array, isRoom:
       kept = next
     }
     for (const { cells, box, across } of kept) {
+      if (joint) {
+        for (const index of cells) barrier[index] = structural[index] = 1
+        continue
+      }
       const from = across ? box.y0 : box.x0, to = across ? box.y1 : box.x1
       let drawn = false
       for (let line = across ? box.x0 : box.y0; line <= (across ? box.x1 : box.y1) && !drawn; line++) {

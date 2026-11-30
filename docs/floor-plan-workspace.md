@@ -47,7 +47,7 @@ The uploaded image (`source`) never changes. The working `image` is always drawn
 
 The detector first closes gaps in walls and guesses whether each one is a window, a doorway or only a break. `floorPlanCleanup.ts` then looks at what lies on both sides:
 
-1. `closeLeaks`: one open gap in the outer wall (open French doors, a window drawn in a light color) makes everything behind it part of the outside, so a whole room goes missing. A gap between two pieces of wall in one line is closed when that turns open space into a room. Narrow gaps come first (1.4, then 2.4, then 3.6 m), so the house is closed before anything in front of it, and closed gaps may be at most 30% of a room's outline, so a porch between posts stays open. Without drawn lines, a gap up to 1.1 m is a door; every other one is a window.
+1. `closeLeaks`: one open gap in the outer wall (open French doors, a window drawn in a light color) makes everything behind it part of the outside, so a whole room goes missing. A gap between two pieces of wall in one line is closed when that turns open space into a room. Narrow gaps come first (1.4, then 2.4, then 3.6 m), so the house is closed before anything in front of it, and closed gaps may be at most 30% of a room's outline, so a porch between posts stays open. Before that come gaps up to 0.3 m that are drawn as dark as a wall, also beside a corner, where no wall runs along the gap on one side: they are wall. A cropped image can make the piece between a corner and a door too short to be found, and the room then leaks beside its door (a user's entry did). Gaps the user erased stay open. Without drawn lines, a gap up to 1.1 m is a door; every other one is a window.
 2. `absorbLeftovers`: a piece that is too small for a room goes back to the room it was cut from when only guesses separate them (the edge of a bathtub, shower or wardrobe). Otherwise it would be a hole in the plan. Pieces behind a drawn wall or a painted correction stay apart, and so do pieces of at least 0.8 m² behind a door: they can be small rooms.
 3. `trimOpenings`: the soft edge of a wall can look like a thin window that runs along the wall into a real opening. Such thin parts beside a drawn wall are cut off; otherwise a 0.8 m door counts as a 2 m window that fits no wall.
 4. `dropDoorsAlongWalls`: a door cuts through a wall, so an opening with a solid wall running along it is no door (a TV panel, the edge of a wardrobe). Not for windows: their drawn frames can be as deep as a thin wall.
@@ -59,9 +59,21 @@ Rules 2, 4 and 5 come from six real plans, one per plan type, that cannot be par
 
 Seven more real plans were marked before detection ran on them, so their first result is the honest one: 38 of 66 rooms with an average overlap of 59%, far below the six plans the rules were made with. Never report results on plans used for tuning as the general accuracy. Rules 1 and 3 come from these seven, so they no longer measure new plans either. With them, average overlap went to 63%, correct rooms to 39 and wrong extra rooms from 9 to 3. In generated plans, correct doors went from 33 to 41 of 59 and correct windows from 18 to 36 of 68; wrong openings went from 26 to 21 (without one 3D render in perspective, whose openings could not be marked). The first six plans kept every room, door and window and gained one window. One plan got worse: a type that joins a closet to the entrance is now first there, and the complete result is second. Detection takes about 1.6 times as long (133 to 214 ms per type on average).
 
+The rule for short drawn pieces came later, from a cropped and slightly stretched copy of one of the first six plans. It also raised these seven plans to 40 correct rooms, an average overlap of 64% and 42 correct doors; the first choices of the first six did not change.
+
 Still weak: 3D renders in perspective, where walls have a visible side and furniture hides them; and blurry plans with double hatched or diagonal walls (8 of 18 rooms on one). Tried and dropped: short drawn pieces of wall between two openings as ends for closed gaps (furniture then split open rooms; requiring a gap on both sides of a piece gained nothing), and detection at a higher resolution for large plans (10 instead of 8 rooms at 2000 px but 6 at 1400 px, with about four times the pixels at 2000 px).
 
 Measure on real plans before changing a limit, rooms and the generated plan both: many openings that look wrong in the mask are refused by the placement rules anyway.
+
+## Why a place is no room
+
+With the Select tool, a click on a place that is no room explains why (`explainArea` in `floorPlanGaps.ts`, `FloorPlanAreaAnswer.tsx`). It reads the mask of the last detection, whose colored pixels are exactly the detector's barriers, so nothing is detected again and nothing changes. Answers: the user left the room out (it can be brought back), it is marked as a wall or opening, it is closed but too small, narrow or irregular (`roomProblem`, the same rule as the detector's), it is open at the marked gaps, or it is outside.
+
+How gaps are found: from the middle of the space around the click, the way out that stays as far from all barriers as possible is searched (largest smallest distance). Its narrowest place is a gap. It is closed on a copy between the nearest barriers on both sides, and the search repeats until the area is closed. Then gaps inside the area are dropped. A closed part that could not be a room is a nook (behind furniture, for example): the search goes on in the space beyond it. The edge of the image has one extra row of open cells around it, so a room cut off by the edge has its gap there. More than 6 gaps, one wider than 4 m, gaps over 40% of the outline, or a way that never gets narrower mean that walls are missing, and the answer is "outside" instead of made-up gaps. When the narrowest place is an open passage inside the home, closing that also makes the clicked area a room.
+
+The card closes a gap with a wall; from 0.5 m on also with a door, wall opening or window. This paints a normal stroke (`closingEdit`): one undo step, kept when rooms are detected again. The question is asked again after every change, so the remaining gaps stay marked, and once the place is a room, it is selected. A question belongs to the image it was asked on.
+
+Measured on the 13 real plans: among the marked rooms that the first choice missed, all 3 open ones became rooms by closing the named gaps with walls in one step. On the large hatched plan, one 0.63 m gap hid the 96 m² main area and one of 0.55 m a room of 8 m²: closing them gives 10 instead of 8 of 18 rooms. Becoming a room does not make its shape right: on a 3D render the third one got the wrong shape (36% overlap), because walls are missing inside it. Over all six types it worked for 37 of 38 (the other one became too small). None of 2028 clicks along the image edges was given a gap. An answer takes at most about 0.3 s.
 
 ## Detection in the background
 
@@ -118,11 +130,12 @@ The workspace overlay and the generated preview both use a 1000-unit width and a
 - Tool keys: V select, W wall, O outdoor boundary, D door, G wall opening (gap), N window, B virtual boundary, E erase. Keys are ignored while typing in a field, so the inspector's text inputs keep spaces and their own undo.
 - A click without a drag adds no correction.
 - Detection after Detect rooms or a correction runs after the busy state is painted (`aria-busy` on the workspace); failures are reported in the side panel.
-- Select chooses a detected room and shows its actions next to it.
+- Select chooses a detected room and shows its actions next to it. A click anywhere else explains why that place is no room (a drag does not). The explanation is in the bottom corner that hides fewer gaps, and on narrow screens in the side panel.
+- Showing a gap or an entry of the review list centers it in the part of the plan that the toolbar and, on narrow screens, the side panel leave visible.
 - Wall, door, wall-opening, window, virtual-boundary and erase strokes are passed to the existing detector.
 - Outdoor boundary strokes are physical enclosure edges. A closed lime boundary creates a detected region classified as a roofless patio by default; its room actions can change it to garden or lawn.
 - `Ctrl/Cmd+Z` restores the previous correction snapshot.
-- Escape first cancels a stroke in progress, then works like **Return to 3D**, which hides the workspace without clearing its session.
+- Escape first cancels a stroke in progress, then closes the explanation of an area, then works like **Return to 3D**, which hides the workspace without clearing its session.
 - Preparing the generated geometry automatically opens a central review surface while leaving generation settings in the inspector. The review surface supports fit, wheel/button zoom and drag-to-pan, and draws each hinged door's selected swing direction.
 
 ## Generated-plan review

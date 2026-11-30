@@ -2156,5 +2156,22 @@
  "Top left corner of the plan": "प्लान का ऊपरी बायाँ कोना",
  "Top right corner of the plan": "प्लान का ऊपरी दायाँ कोना",
  "Wall color": "दीवार का रंग",
- "Which result looks right?": "कौन सा परिणाम सही लगता है?"
+ "Which result looks right?": "कौन सा परिणाम सही लगता है?",
+ "This area is closed, but at {area} it is too small to be a room. If it belongs to the room next to it, erase what separates them.": "यह जगह बंद है, लेकिन {area} कमरे के लिए बहुत छोटी है। अगर यह बगल के कमरे का हिस्सा है, तो दोनों के बीच की रुकावट मिटाएँ।",
+ "This area ({area}) is closed, but too narrow to be a room. If it belongs to the room next to it, erase what separates them.": "यह जगह ({area}) बंद है, लेकिन कमरे के लिए बहुत सँकरी है। अगर यह बगल के कमरे का हिस्सा है, तो दोनों के बीच की रुकावट मिटाएँ।",
+ "This area ({area}) is closed, but too irregular to be a room. Erase walls that are not real, or add missing ones.": "यह जगह ({area}) बंद है, लेकिन कमरे के लिए इसका आकार बहुत अनियमित है। जो दीवारें असली नहीं हैं उन्हें मिटाएँ या छूटी हुई दीवारें जोड़ें।",
+ "Why is this not a room?": "यह कमरा क्यों नहीं है?",
+ "This area ({area}) is open at {count} marked gaps, so it counts as outside. Close them all to make it a room.": {"one": "यह जगह ({area}) {count} चिह्नित खाली जगह पर खुली है, इसलिए इसे बाहर माना जाता है। इसे कमरा बनाने के लिए वह खाली जगह बंद करें।", "other": "यह जगह ({area}) {count} चिह्नित खाली जगहों पर खुली है, इसलिए इसे बाहर माना जाता है। इसे कमरा बनाने के लिए उन सभी को बंद करें।"},
+ "A room needs at least {area}.": "कमरे के लिए कम से कम {area} चाहिए।",
+ "You left this room out. It stays left out when you detect rooms again.": "आपने इस कमरे को बाहर रखा है। कमरे फिर से पहचानने पर भी यह बाहर ही रहेगा।",
+ "Bring this room back": "यह कमरा वापस लाएँ",
+ "This place is marked as a wall or an opening. If it is neither, such as furniture, remove it with Erase.": "यह जगह दीवार या खुले हिस्से के रूप में चिह्नित है। अगर यह दोनों में से कुछ नहीं है, जैसे फ़र्नीचर, तो इसे \"मिटाएँ\" से हटाएँ।",
+ "This area is closed and should be a room. Detect rooms again.": "यह जगह बंद है और इसे कमरा होना चाहिए। कमरे फिर से पहचानें।",
+ "This area is outside, or too much of its outline is open to mark single gaps. Add the missing walls, or trace a patio or garden with Outdoor boundary. If many walls are missing, try another floor plan type.": "यह जगह बाहर है, या इसकी बाहरी रेखा इतनी खुली है कि अलग-अलग खाली जगहें नहीं दिखाई जा सकतीं। छूटी हुई दीवारें जोड़ें, या \"बाहरी सीमा\" से आँगन या बगीचे की रेखा बनाएँ। अगर कई दीवारें छूटी हैं, तो फ़्लोर प्लान का कोई दूसरा प्रकार आज़माएँ।",
+ "Gap {n}: {width} wide": "खाली जगह {n}: चौड़ाई {width}",
+ "Show on plan": "प्लान पर दिखाएँ",
+ "Close gap {n} with:": "खाली जगह {n} को इससे बंद करें:",
+ "Close the gap with:": "खाली जगह को इससे बंद करें:",
+ "You can also paint over the gap yourself. Undo takes it back.": "आप खाली जगह पर खुद भी पेंट कर सकते हैं। \"पूर्ववत करें\" से यह वापस हो जाएगा।",
+ "Is a room missing? Click that place on the plan to see why.": "कोई कमरा छूट गया है? कारण देखने के लिए प्लान पर उस जगह क्लिक करें।"
 }

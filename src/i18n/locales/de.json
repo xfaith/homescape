@@ -2156,5 +2156,22 @@
  "Top left corner of the plan": "Obere linke Ecke des Plans",
  "Top right corner of the plan": "Obere rechte Ecke des Plans",
  "Wall color": "Wandfarbe",
- "Which result looks right?": "Welches Ergebnis ist richtig?"
+ "Which result looks right?": "Welches Ergebnis ist richtig?",
+ "This area is closed, but at {area} it is too small to be a room. If it belongs to the room next to it, erase what separates them.": "Dieser Bereich ist geschlossen, aber mit {area} zu klein für einen Raum. Gehört er zum Raum daneben, radiere weg, was die beiden trennt.",
+ "This area ({area}) is closed, but too narrow to be a room. If it belongs to the room next to it, erase what separates them.": "Dieser Bereich ({area}) ist geschlossen, aber zu schmal für einen Raum. Gehört er zum Raum daneben, radiere weg, was die beiden trennt.",
+ "This area ({area}) is closed, but too irregular to be a room. Erase walls that are not real, or add missing ones.": "Dieser Bereich ({area}) ist geschlossen, aber zu unregelmäßig für einen Raum. Radiere Wände weg, die es nicht gibt, oder ergänze fehlende.",
+ "Why is this not a room?": "Warum ist das kein Raum?",
+ "This area ({area}) is open at {count} marked gaps, so it counts as outside. Close them all to make it a room.": {"one": "Dieser Bereich ({area}) ist an {count} markierten Lücke offen und zählt deshalb als außen. Schließe die Lücke, damit er ein Raum wird.", "other": "Dieser Bereich ({area}) ist an {count} markierten Lücken offen und zählt deshalb als außen. Schließe alle, damit er ein Raum wird."},
+ "A room needs at least {area}.": "Ein Raum braucht mindestens {area}.",
+ "You left this room out. It stays left out when you detect rooms again.": "Du hast diesen Raum ausgeschlossen. Das bleibt auch bei einer neuen Erkennung so.",
+ "Bring this room back": "Diesen Raum zurückholen",
+ "This place is marked as a wall or an opening. If it is neither, such as furniture, remove it with Erase.": "Diese Stelle ist als Wand oder Öffnung markiert. Ist sie keins von beiden, zum Beispiel ein Möbelstück, entferne sie mit Radieren.",
+ "This area is closed and should be a room. Detect rooms again.": "Dieser Bereich ist geschlossen und müsste ein Raum sein. Erkenne die Räume neu.",
+ "This area is outside, or too much of its outline is open to mark single gaps. Add the missing walls, or trace a patio or garden with Outdoor boundary. If many walls are missing, try another floor plan type.": "Dieser Bereich liegt außen, oder sein Umriss ist zu weit offen, um einzelne Lücken zu markieren. Ergänze die fehlenden Wände oder zeichne eine Terrasse oder einen Garten mit Außengrenze nach. Fehlen viele Wände, versuche einen anderen Grundrisstyp.",
+ "Gap {n}: {width} wide": "Lücke {n}: {width} breit",
+ "Show on plan": "Auf dem Plan zeigen",
+ "Close gap {n} with:": "Lücke {n} schließen mit:",
+ "Close the gap with:": "Lücke schließen mit:",
+ "You can also paint over the gap yourself. Undo takes it back.": "Du kannst die Lücke auch selbst übermalen. Rückgängig macht es wieder weg.",
+ "Is a room missing? Click that place on the plan to see why.": "Fehlt ein Raum? Klicke auf dem Plan auf die Stelle, um den Grund zu sehen."
 }

@@ -96,6 +96,7 @@ export function FloorPlanReviewStep(props: Props) {
           ))}
         </div>
         {props.actions ?? <p className="text-ink-3">{t('Select a room here or on the plan to name, change, merge or exclude it.')}</p>}
+        <p data-area-hint className="text-ink-3">{t('Is a room missing? Click that place on the plan to see why.')}</p>
         {session.excluded.length > 0 && <button type="button" data-restore-excluded onClick={props.onRestoreExcluded} className="min-h-9 rounded-lg border border-line px-2">{tn(session.excluded.length, 'Bring back {count} excluded room', 'Bring back {count} excluded rooms')}</button>}
       </section>
 

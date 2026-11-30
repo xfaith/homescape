@@ -2156,5 +2156,22 @@
  "Top left corner of the plan": "도면의 왼쪽 위 모서리",
  "Top right corner of the plan": "도면의 오른쪽 위 모서리",
  "Wall color": "벽 색상",
- "Which result looks right?": "어떤 결과가 맞나요?"
+ "Which result looks right?": "어떤 결과가 맞나요?",
+ "This area is closed, but at {area} it is too small to be a room. If it belongs to the room next to it, erase what separates them.": "이 영역은 닫혀 있지만 {area}로는 방이 되기에 너무 작습니다. 옆방의 일부라면 둘 사이를 나누는 부분을 지우세요.",
+ "This area ({area}) is closed, but too narrow to be a room. If it belongs to the room next to it, erase what separates them.": "이 영역({area})은 닫혀 있지만 방이 되기에 너무 좁습니다. 옆방의 일부라면 둘 사이를 나누는 부분을 지우세요.",
+ "This area ({area}) is closed, but too irregular to be a room. Erase walls that are not real, or add missing ones.": "이 영역({area})은 닫혀 있지만 방이 되기에 모양이 너무 불규칙합니다. 실제로 없는 벽을 지우거나 빠진 벽을 추가하세요.",
+ "Why is this not a room?": "왜 방이 아닌가요?",
+ "This area ({area}) is open at {count} marked gaps, so it counts as outside. Close them all to make it a room.": {"other": "이 영역({area})은 표시된 틈 {count}곳이 열려 있어 실외로 간주됩니다. 모두 닫으면 방이 됩니다."},
+ "A room needs at least {area}.": "방은 최소 {area}여야 합니다.",
+ "You left this room out. It stays left out when you detect rooms again.": "이 방은 제외되어 있습니다. 방을 다시 감지해도 제외된 상태로 유지됩니다.",
+ "Bring this room back": "이 방 되돌리기",
+ "This place is marked as a wall or an opening. If it is neither, such as furniture, remove it with Erase.": "이 위치는 벽이나 개구부로 표시되어 있습니다. 가구처럼 둘 다 아니라면 지우기로 제거하세요.",
+ "This area is closed and should be a room. Detect rooms again.": "이 영역은 닫혀 있으므로 방이어야 합니다. 방을 다시 감지하세요.",
+ "This area is outside, or too much of its outline is open to mark single gaps. Add the missing walls, or trace a patio or garden with Outdoor boundary. If many walls are missing, try another floor plan type.": "이 영역은 실외이거나 윤곽이 너무 많이 열려 있어 틈을 하나씩 표시할 수 없습니다. 빠진 벽을 추가하거나 실외 경계로 테라스나 정원의 윤곽을 그리세요. 빠진 벽이 많다면 다른 평면도 유형을 사용해 보세요.",
+ "Gap {n}: {width} wide": "틈 {n}: 너비 {width}",
+ "Show on plan": "도면에서 보기",
+ "Close gap {n} with:": "틈 {n}을(를) 닫을 방법:",
+ "Close the gap with:": "틈을 닫을 방법:",
+ "You can also paint over the gap yourself. Undo takes it back.": "틈 위에 직접 칠할 수도 있습니다. 실행 취소로 되돌릴 수 있습니다.",
+ "Is a room missing? Click that place on the plan to see why.": "빠진 방이 있나요? 도면에서 그 위치를 클릭하면 이유를 볼 수 있습니다."
 }

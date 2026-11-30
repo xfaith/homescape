@@ -2156,5 +2156,22 @@
  "Top left corner of the plan": "Левый верхний угол плана",
  "Top right corner of the plan": "Правый верхний угол плана",
  "Wall color": "Цвет стен",
- "Which result looks right?": "Какой результат верный?"
+ "Which result looks right?": "Какой результат верный?",
+ "This area is closed, but at {area} it is too small to be a room. If it belongs to the room next to it, erase what separates them.": "Эта область замкнута, но {area} слишком мало для комнаты. Если она относится к соседней комнате, сотрите то, что их разделяет.",
+ "This area ({area}) is closed, but too narrow to be a room. If it belongs to the room next to it, erase what separates them.": "Эта область ({area}) замкнута, но слишком узкая для комнаты. Если она относится к соседней комнате, сотрите то, что их разделяет.",
+ "This area ({area}) is closed, but too irregular to be a room. Erase walls that are not real, or add missing ones.": "Эта область ({area}) замкнута, но её форма слишком неправильная для комнаты. Сотрите стены, которых нет, или добавьте недостающие.",
+ "Why is this not a room?": "Почему это не комната?",
+ "This area ({area}) is open at {count} marked gaps, so it counts as outside. Close them all to make it a room.": {"one": "Эта область ({area}) открыта в {count} отмеченном месте, поэтому считается улицей. Закройте все разрывы, чтобы она стала комнатой.", "few": "Эта область ({area}) открыта в {count} отмеченных местах, поэтому считается улицей. Закройте все разрывы, чтобы она стала комнатой.", "many": "Эта область ({area}) открыта в {count} отмеченных местах, поэтому считается улицей. Закройте все разрывы, чтобы она стала комнатой.", "other": "Эта область ({area}) открыта в {count} отмеченных местах, поэтому считается улицей. Закройте все разрывы, чтобы она стала комнатой."},
+ "A room needs at least {area}.": "Площадь комнаты должна быть не меньше {area}.",
+ "You left this room out. It stays left out when you detect rooms again.": "Вы исключили эту комнату. При новом распознавании она останется исключённой.",
+ "Bring this room back": "Вернуть эту комнату",
+ "This place is marked as a wall or an opening. If it is neither, such as furniture, remove it with Erase.": "Это место отмечено как стена или проём. Если это не так (например, это мебель), удалите отметку с помощью инструмента «Ластик».",
+ "This area is closed and should be a room. Detect rooms again.": "Эта область замкнута и должна быть комнатой. Распознайте комнаты ещё раз.",
+ "This area is outside, or too much of its outline is open to mark single gaps. Add the missing walls, or trace a patio or garden with Outdoor boundary. If many walls are missing, try another floor plan type.": "Эта область снаружи, или её контур слишком открыт, чтобы отметить отдельные разрывы. Добавьте недостающие стены или обведите террасу либо сад инструментом «Внешняя граница». Если не хватает многих стен, попробуйте другой тип плана.",
+ "Gap {n}: {width} wide": "Разрыв {n}: ширина {width}",
+ "Show on plan": "Показать на плане",
+ "Close gap {n} with:": "Чем закрыть разрыв {n}:",
+ "Close the gap with:": "Чем закрыть разрыв:",
+ "You can also paint over the gap yourself. Undo takes it back.": "Разрыв можно закрасить и вручную. Это можно отменить.",
+ "Is a room missing? Click that place on the plan to see why.": "Не хватает комнаты? Нажмите на это место на плане, чтобы узнать причину."
 }

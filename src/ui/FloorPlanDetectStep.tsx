@@ -140,6 +140,7 @@ export function FloorPlanDetectStep({ plan, session, counts, busy, error, choice
 
       {rooms !== null && <div data-detect-result className="grid gap-1 rounded-lg border border-line p-2">
         <p className="font-semibold">{tn(rooms.length, '{count} room detected', '{count} rooms detected')}</p>
+        <p data-area-hint>{t('Is a room missing? Click that place on the plan to see why.')}</p>
         {!rooms.length && <p className="text-ink-3">{t('No enclosed rooms detected. Adjust detection settings and try again.')}</p>}
         {counts && <p className="text-ink-3"><span>{t('Detected opening candidates:')}</span> {tn(counts.doors, '{count} door', '{count} doors')} · {tn(counts.windows, '{count} window', '{count} windows')} · {tn(counts.wallOpenings, '{count} doorless opening', '{count} doorless openings')}</p>}
         {skipped.length > 0 && <p className="text-warn">{tn(skipped.length, '{count} enclosed region was left out as too small, narrow or irregular. Lower Minimum room area, or split it with a Virtual boundary.', '{count} enclosed regions were left out as too small, narrow or irregular. Lower Minimum room area, or split them with a Virtual boundary.')}</p>}

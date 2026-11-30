@@ -2156,5 +2156,22 @@
  "Top left corner of the plan": "平面图左上角",
  "Top right corner of the plan": "平面图右上角",
  "Wall color": "墙体颜色",
- "Which result looks right?": "哪个结果是正确的？"
+ "Which result looks right?": "哪个结果是正确的？",
+ "This area is closed, but at {area} it is too small to be a room. If it belongs to the room next to it, erase what separates them.": "此区域已封闭，但面积为 {area}，太小，不能成为房间。如果它属于旁边的房间，请擦除两者之间的分隔。",
+ "This area ({area}) is closed, but too narrow to be a room. If it belongs to the room next to it, erase what separates them.": "此区域（{area}）已封闭，但太窄，不能成为房间。如果它属于旁边的房间，请擦除两者之间的分隔。",
+ "This area ({area}) is closed, but too irregular to be a room. Erase walls that are not real, or add missing ones.": "此区域（{area}）已封闭，但形状太不规则，不能成为房间。请擦除实际不存在的墙，或补上缺少的墙。",
+ "Why is this not a room?": "为什么这里不是房间？",
+ "This area ({area}) is open at {count} marked gaps, so it counts as outside. Close them all to make it a room.": {"other": "此区域（{area}）有 {count} 处标出的缺口，因此被视为室外。全部封闭后即可成为房间。"},
+ "A room needs at least {area}.": "房间面积至少为 {area}。",
+ "You left this room out. It stays left out when you detect rooms again.": "您已排除此房间。重新识别房间后，它仍会被排除。",
+ "Bring this room back": "恢复此房间",
+ "This place is marked as a wall or an opening. If it is neither, such as furniture, remove it with Erase.": "此处被标记为墙或开口。如果两者都不是（例如家具），请用“擦除”将其去掉。",
+ "This area is closed and should be a room. Detect rooms again.": "此区域已封闭，应当是房间。请重新识别房间。",
+ "This area is outside, or too much of its outline is open to mark single gaps. Add the missing walls, or trace a patio or garden with Outdoor boundary. If many walls are missing, try another floor plan type.": "此区域在室外，或者轮廓敞开过多，无法标出单个缺口。请补上缺少的墙，或用“室外边界”描出露台或花园。如果缺少很多墙，请尝试其他平面图类型。",
+ "Gap {n}: {width} wide": "缺口 {n}：宽 {width}",
+ "Show on plan": "在图上显示",
+ "Close gap {n} with:": "封闭缺口 {n} 的方式：",
+ "Close the gap with:": "封闭缺口的方式：",
+ "You can also paint over the gap yourself. Undo takes it back.": "您也可以自己涂抹缺口。点“撤销”即可还原。",
+ "Is a room missing? Click that place on the plan to see why.": "缺少房间？点击图上的相应位置即可查看原因。"
 }

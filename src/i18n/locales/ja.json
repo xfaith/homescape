@@ -2156,5 +2156,22 @@
  "Top left corner of the plan": "図面の左上の角",
  "Top right corner of the plan": "図面の右上の角",
  "Wall color": "壁の色",
- "Which result looks right?": "正しい結果はどれですか？"
+ "Which result looks right?": "正しい結果はどれですか？",
+ "This area is closed, but at {area} it is too small to be a room. If it belongs to the room next to it, erase what separates them.": "この範囲は閉じていますが、{area} では部屋として小さすぎます。隣の部屋の一部なら、間を区切っているものを消去してください。",
+ "This area ({area}) is closed, but too narrow to be a room. If it belongs to the room next to it, erase what separates them.": "この範囲（{area}）は閉じていますが、部屋としては幅が狭すぎます。隣の部屋の一部なら、間を区切っているものを消去してください。",
+ "This area ({area}) is closed, but too irregular to be a room. Erase walls that are not real, or add missing ones.": "この範囲（{area}）は閉じていますが、部屋としては形が不規則すぎます。実際にはない壁を消去するか、足りない壁を追加してください。",
+ "Why is this not a room?": "ここが部屋にならない理由",
+ "This area ({area}) is open at {count} marked gaps, so it counts as outside. Close them all to make it a room.": {"other": "この範囲（{area}）は印を付けた {count} か所のすき間が開いているため、屋外として扱われます。すべて閉じると部屋になります。"},
+ "A room needs at least {area}.": "部屋には少なくとも {area} が必要です。",
+ "You left this room out. It stays left out when you detect rooms again.": "この部屋は除外されています。部屋をもう一度検出しても除外されたままです。",
+ "Bring this room back": "この部屋を元に戻す",
+ "This place is marked as a wall or an opening. If it is neither, such as furniture, remove it with Erase.": "この場所は壁または開口部とされています。家具など、どちらでもない場合は「消去」で取り除いてください。",
+ "This area is closed and should be a room. Detect rooms again.": "この範囲は閉じているため、部屋になるはずです。もう一度部屋を検出してください。",
+ "This area is outside, or too much of its outline is open to mark single gaps. Add the missing walls, or trace a patio or garden with Outdoor boundary. If many walls are missing, try another floor plan type.": "この範囲は屋外にあるか、輪郭が大きく開いているため、個々のすき間を示せません。足りない壁を追加するか、「屋外の境界」でテラスや庭を囲んでください。足りない壁が多い場合は、別の間取り図の種類を試してください。",
+ "Gap {n}: {width} wide": "すき間 {n}: 幅 {width}",
+ "Show on plan": "図面で表示",
+ "Close gap {n} with:": "すき間 {n} を閉じる方法:",
+ "Close the gap with:": "すき間を閉じる方法:",
+ "You can also paint over the gap yourself. Undo takes it back.": "自分ですき間を塗ることもできます。「元に戻す」で取り消せます。",
+ "Is a room missing? Click that place on the plan to see why.": "部屋が足りませんか？図面のその場所をクリックすると理由がわかります。"
 }

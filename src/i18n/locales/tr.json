@@ -2156,5 +2156,22 @@
  "Top left corner of the plan": "Planın sol üst köşesi",
  "Top right corner of the plan": "Planın sağ üst köşesi",
  "Wall color": "Duvar rengi",
- "Which result looks right?": "Hangi sonuç doğru görünüyor?"
+ "Which result looks right?": "Hangi sonuç doğru görünüyor?",
+ "This area is closed, but at {area} it is too small to be a room. If it belongs to the room next to it, erase what separates them.": "Bu alan kapalı ancak {area} ile oda olamayacak kadar küçük. Yandaki odaya aitse aralarını ayıran kısmı silin.",
+ "This area ({area}) is closed, but too narrow to be a room. If it belongs to the room next to it, erase what separates them.": "Bu alan ({area}) kapalı ancak oda olamayacak kadar dar. Yandaki odaya aitse aralarını ayıran kısmı silin.",
+ "This area ({area}) is closed, but too irregular to be a room. Erase walls that are not real, or add missing ones.": "Bu alan ({area}) kapalı ancak şekli oda olamayacak kadar düzensiz. Gerçekte olmayan duvarları silin veya eksik olanları ekleyin.",
+ "Why is this not a room?": "Burası neden oda değil?",
+ "This area ({area}) is open at {count} marked gaps, so it counts as outside. Close them all to make it a room.": {"one": "Bu alan ({area}) işaretli {count} aralıktan açık, bu yüzden dışarısı sayılıyor. Oda olması için aralığı kapatın.", "other": "Bu alan ({area}) işaretli {count} aralıktan açık, bu yüzden dışarısı sayılıyor. Oda olması için hepsini kapatın."},
+ "A room needs at least {area}.": "Bir oda en az {area} olmalıdır.",
+ "You left this room out. It stays left out when you detect rooms again.": "Bu odayı hariç tuttunuz. Odaları yeniden algıladığınızda da hariç kalır.",
+ "Bring this room back": "Bu odayı geri getir",
+ "This place is marked as a wall or an opening. If it is neither, such as furniture, remove it with Erase.": "Burası duvar veya açıklık olarak işaretli. Mobilya gibi başka bir şeyse Sil aracıyla kaldırın.",
+ "This area is closed and should be a room. Detect rooms again.": "Bu alan kapalı ve oda olması gerekiyor. Odaları yeniden algılayın.",
+ "This area is outside, or too much of its outline is open to mark single gaps. Add the missing walls, or trace a patio or garden with Outdoor boundary. If many walls are missing, try another floor plan type.": "Bu alan dışarıda veya çevresi aralıkları tek tek işaretlemek için fazla açık. Eksik duvarları ekleyin ya da Dış mekân sınırı ile bir veranda veya bahçe çizin. Çok sayıda duvar eksikse başka bir kat planı türü deneyin.",
+ "Gap {n}: {width} wide": "Aralık {n}: {width} genişliğinde",
+ "Show on plan": "Planda göster",
+ "Close gap {n} with:": "{n}. aralığı şununla kapat:",
+ "Close the gap with:": "Aralığı şununla kapat:",
+ "You can also paint over the gap yourself. Undo takes it back.": "Aralığın üzerini kendiniz de boyayabilirsiniz. Geri al ile eski haline döner.",
+ "Is a room missing? Click that place on the plan to see why.": "Eksik oda mı var? Nedenini görmek için planda o yere tıklayın."
 }

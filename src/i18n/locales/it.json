@@ -2156,5 +2156,22 @@
  "Top left corner of the plan": "Angolo superiore sinistro della pianta",
  "Top right corner of the plan": "Angolo superiore destro della pianta",
  "Wall color": "Colore delle pareti",
- "Which result looks right?": "Quale risultato è corretto?"
+ "Which result looks right?": "Quale risultato è corretto?",
+ "This area is closed, but at {area} it is too small to be a room. If it belongs to the room next to it, erase what separates them.": "Quest’area è chiusa, ma con {area} è troppo piccola per essere una stanza. Se fa parte della stanza accanto, cancella ciò che le separa.",
+ "This area ({area}) is closed, but too narrow to be a room. If it belongs to the room next to it, erase what separates them.": "Quest’area ({area}) è chiusa, ma troppo stretta per essere una stanza. Se fa parte della stanza accanto, cancella ciò che le separa.",
+ "This area ({area}) is closed, but too irregular to be a room. Erase walls that are not real, or add missing ones.": "Quest’area ({area}) è chiusa, ma troppo irregolare per essere una stanza. Cancella le pareti che non esistono o aggiungi quelle mancanti.",
+ "Why is this not a room?": "Perché questa non è una stanza?",
+ "This area ({area}) is open at {count} marked gaps, so it counts as outside. Close them all to make it a room.": {"one": "Quest’area ({area}) è aperta in {count} varco indicato, quindi conta come esterno. Chiudi il varco per farne una stanza.", "other": "Quest’area ({area}) è aperta in {count} varchi indicati, quindi conta come esterno. Chiudili tutti per farne una stanza."},
+ "A room needs at least {area}.": "Una stanza deve misurare almeno {area}.",
+ "You left this room out. It stays left out when you detect rooms again.": "Hai escluso questa stanza. Resterà esclusa anche con un nuovo rilevamento.",
+ "Bring this room back": "Ripristina questa stanza",
+ "This place is marked as a wall or an opening. If it is neither, such as furniture, remove it with Erase.": "Questo punto è indicato come parete o apertura. Se non è nessuna delle due, per esempio un mobile, rimuovilo con Cancella.",
+ "This area is closed and should be a room. Detect rooms again.": "Quest’area è chiusa e dovrebbe essere una stanza. Rileva di nuovo le stanze.",
+ "This area is outside, or too much of its outline is open to mark single gaps. Add the missing walls, or trace a patio or garden with Outdoor boundary. If many walls are missing, try another floor plan type.": "Quest’area è all’esterno, oppure il suo contorno è troppo aperto per indicare singoli varchi. Aggiungi le pareti mancanti, oppure traccia un patio o un giardino con Confine esterno. Se mancano molte pareti, prova un altro tipo di planimetria.",
+ "Gap {n}: {width} wide": "Varco {n}: larghezza {width}",
+ "Show on plan": "Mostra sulla pianta",
+ "Close gap {n} with:": "Chiudi il varco {n} con:",
+ "Close the gap with:": "Chiudi il varco con:",
+ "You can also paint over the gap yourself. Undo takes it back.": "Puoi anche dipingere tu sul varco. Annulla ripristina lo stato precedente.",
+ "Is a room missing? Click that place on the plan to see why.": "Manca una stanza? Fai clic in quel punto della pianta per vedere perché."
 }

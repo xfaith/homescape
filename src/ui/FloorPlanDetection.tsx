@@ -4,7 +4,9 @@ import { t } from '@/i18n'
 import { rankDetections } from '@/model/floorPlanAuto'
 import { DETECTION_PRESETS, finishDetection, inferredSpaceType, mergeDetectedRooms, type BoundaryEdit, type DetectedRoom, type DetectionOptions, type DetectionPreset, type DetectionResult } from '@/model/floorPlanDetection'
 import { detectRooms, isAbort } from '@/model/floorPlanDetector'
+import type { Point2 } from '@/model/floorPlanCoordinates'
 import { createFloorPlanEditorSession, useFloorPlanEditor, type FloorPlanEditorSession } from '@/model/floorPlanEditor'
+import { closingEdit, explainArea, type AreaAnswer, type PlanGap } from '@/model/floorPlanGaps'
 import { remembered, reviewTasks, undone, withDetection, type PlanArea, type ReviewTask } from '@/model/floorPlanGuide'
 import { buildFloorPlanImport, countOpeningCandidates, readOpeningMask, type FloorPlanImport, type OpeningCandidateCounts } from '@/model/floorPlanImport'
 import { updateGeneratedDoor, validateFloorPlanImport } from '@/model/floorPlanReview'
@@ -12,6 +14,7 @@ import { activeLevel, useLayout } from '@/model/layoutStore'
 import { useReferencePlan, type ReferencePlan } from '@/model/referencePlan'
 import { useView } from '@/scene/camera'
 import { kick, markShadows } from '@/scene/frame'
+import { FloorPlanAreaAnswer } from './FloorPlanAreaAnswer'
 import { FloorPlanDetectStep } from './FloorPlanDetectStep'
 import { openStep } from './useFloorPlanGuide'
 import { FloorPlanReviewStep } from './FloorPlanReviewStep'
@@ -19,6 +22,9 @@ import { RoomActions, type RoomChanges } from './FloorPlanRoomActions'
 import { FloorPlanWorkspace } from './FloorPlanWorkspace'
 import { GeneratedFloorPlanPreview } from './GeneratedFloorPlanPreview'
 import { PlanTypeChoices } from './PlanTypeChoices'
+
+/** A painted stroke at least this thick closes a gap reliably (m) */
+const MIN_CLOSING = 0.1
 
 const NEW_SESSION = createFloorPlanEditorSession()
 
@@ -49,7 +55,11 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
   const [detecting, setDetecting] = useState(false)
   const [detectError, setDetectError] = useState('')
   const [merging, setMerging] = useState<number | null>(null)
-  const [focus, setFocus] = useState<{ area: PlanArea } | null>(null)
+  const [focus, setFocus] = useState<{ area: PlanArea; plain?: boolean } | null>(null)
+  /** The place the user asked about, on the image it was clicked on */
+  const [asked, setAsked] = useState<{ point: Point2; image: HTMLCanvasElement } | null>(null)
+  /** The answer, with what it was found from: it is only shown for exactly that */
+  const [explained, setExplained] = useState<{ asked: { point: Point2 }; mask: string; rooms: DetectedRoom[]; aspect: number; answer: AreaAnswer } | null>(null)
   const [candidates, setCandidates] = useState<{ mask: string; counts: OpeningCandidateCounts } | null>(null)
   const [preview, setPreview] = useState<FloorPlanImport | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -102,6 +112,25 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
     )
     return () => { cancelled = true }
   }, [wallMask])
+
+  // Asked again after every change, so closing one gap shows what is left. Once the area is a room, that is selected.
+  const { excluded, activeOptions } = session
+  const minRoomArea = (activeOptions ?? session.options).minRoomArea
+  const detectedWidth = session.detectedScale?.width ?? plan.width
+  useEffect(() => {
+    if (!asked || asked.image !== plan.image || !rooms || !wallMask) return
+    let cancelled = false
+    void readOpeningMask(wallMask).then(mask => {
+      if (cancelled) return
+      const answer = explainArea(mask, detectedWidth, asked.point, rooms, excluded, minRoomArea)
+      if (answer.kind === 'room') {
+        setAsked(null)
+        save({ selectedRoom: answer.room })
+      } else setExplained({ asked, mask: wallMask, rooms, aspect: mask.width / mask.height, answer })
+    }, () => { if (!cancelled) setAsked(null) })
+    return () => { cancelled = true }
+  }, [asked, plan.image, rooms, excluded, wallMask, detectedWidth, minRoomArea, save])
+  const shownAnswer = asked?.image === plan.image && explained && !candidate && explained.asked === asked && explained.mask === wallMask && explained.rooms === rooms && explained.answer.kind !== 'room' ? { ...explained, answer: explained.answer } : null
 
   // ---- Detection
 
@@ -184,6 +213,25 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
     void detect({ edits: [...edits, edit], settings: activeOptions ?? options, keepIfEmpty: false })
   }
 
+  function ask(point: Point2) {
+    setMerging(null)
+    setFocus(null)
+    setAsked({ point, image: plan.image })
+    save({ selectedRoom: null })
+  }
+
+  function closeGap(gap: PlanGap, tool: BoundaryEdit['tool']) {
+    if (!shownAnswer || running.current) return
+    save({ showWalls: true })
+    applyBoundary(closingEdit(gap, tool, Math.max(MIN_CLOSING, current().thicknessM), plan.width, shownAnswer.aspect))
+  }
+
+  function showGap(gap: PlanGap) {
+    const x = (gap.from.x + gap.to.x) / 2, y = (gap.from.y + gap.to.y) / 2
+    const size = Math.max(0.12, Math.abs(gap.to.x - gap.from.x) * 2, Math.abs(gap.to.y - gap.from.y) * 2)
+    setFocus({ area: { x: x - size / 2, y: y - size / 2, width: size, height: size }, plain: true })
+  }
+
   function undo() {
     const patch = undone(current())
     if (!patch || running.current) return
@@ -214,15 +262,18 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
     setMerging,
   }
 
-  function restoreExcluded() {
-    const { excluded } = current()
+  /** Brings all excluded regions back, or only one */
+  function restoreExcluded(only?: number) {
+    const left = current().excluded
+    const back = left.filter((_, index) => only === undefined || index === only)
     changeRooms(all => {
       let id = Math.max(0, ...all.map(room => room.id))
-      return [...all, ...excluded.map(room => ({ ...room, id: ++id }))].sort((a, b) => b.area - a.area)
-    }, { excluded: [] })
+      return [...all, ...back.map(room => ({ ...room, id: ++id }))].sort((a, b) => b.area - a.area)
+    }, { excluded: left.filter(room => !back.includes(room)) })
   }
 
   function selectRoom(id: number) {
+    setAsked(null)
     const first = merging === null ? null : current().rooms?.find(room => room.id === merging)
     const second = current().rooms?.find(room => room.id === id)
     if (first && second && first !== second) {
@@ -236,6 +287,7 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
 
   function showTask(task: ReviewTask) {
     setPreviewOpen(false)
+    setAsked(null)
     openStep(sessionKey, 'review')
     save({ tool: 'select', ...('room' in task ? { selectedRoom: task.room } : {}) })
     setFocus({ area: task.area })
@@ -296,6 +348,10 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
     if (result.ok) setPreview(result.preview)
   }
 
+  const answerCard = (place: 'plan' | 'panel') => shownAnswer && <FloorPlanAreaAnswer place={place} answer={shownAnswer.answer} busy={detecting} minRoomArea={minRoomArea}
+    onShowGap={showGap} onCloseGap={closeGap} onRestore={restoreExcluded} onClose={() => setAsked(null)} />
+  const answer = shownAnswer?.answer
+
   const actions = chosen && <RoomActions room={chosen} canMerge={(rooms?.length ?? 0) > 1} merging={merging === chosen.id} changes={changes} />
 
   return (
@@ -314,12 +370,15 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
         canUndo={session.history.length > 0}
         busy={detecting}
         focus={focus}
+        asked={shownAnswer && answer ? { point: shownAnswer.asked.point, path: 'path' in answer ? answer.path : '', gaps: answer.kind === 'open' ? answer.gaps : [], card: answerCard('plan') } : null}
         actions={candidate ? null : actions}
         onTool={tool => save({ tool, ...(tool === 'select' ? {} : { showWalls: true }) })}
         onThicknessM={thicknessM => save({ thicknessM })}
         onSnap={snap => save({ snap })}
         onShowWalls={showWalls => save({ showWalls })}
         onSelectRoom={selectRoom}
+        onAsk={ask}
+        onAskClose={() => setAsked(null)}
         onBoundary={applyBoundary}
         onUndo={undo}
         onCancel={cancel}
@@ -329,6 +388,7 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
         <GeneratedFloorPlanPreview plan={plan} image={image} wallMask={wallMask} preview={preview} selectedItemId={selectedItemId} onSelectItem={setSelectedItemId} onClose={() => setPreviewOpen(false)} />,
         document.body,
       )}
+      {surface && shownAnswer && <div className="mb-3 rounded-xl border border-warn/60 p-3 lg:hidden">{answerCard('panel')}</div>}
       {plan.step === 'detect' && <FloorPlanDetectStep
         plan={plan}
         session={session}
@@ -368,7 +428,7 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
         onChange={save}
         onTask={showTask}
         onSelectRoom={selectRoom}
-        onRestoreExcluded={restoreExcluded}
+        onRestoreExcluded={() => restoreExcluded()}
         onPreview={() => void makePreview()}
         onExpandPreview={() => { openStep(sessionKey, 'review'); setPreviewOpen(true) }}
         onCancelPreview={() => setPreview(null)}

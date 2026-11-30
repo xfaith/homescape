@@ -3,10 +3,12 @@ import { Eraser, Eye, EyeOff, Focus, Hand, Info, Magnet, MousePointer2, RotateCc
 import { msg, t } from '@/i18n'
 import { positive, type Point2 } from '@/model/floorPlanCoordinates'
 import type { BoundaryEdit, BoundaryTool, DetectedRoom } from '@/model/floorPlanDetection'
+import type { PlanGap } from '@/model/floorPlanGaps'
 import type { PlanArea } from '@/model/floorPlanGuide'
 import type { ReferencePlan } from '@/model/referencePlan'
 import { formatThickness, useUnits } from '@/model/units'
 import { useNight } from '@/scene/useNight'
+import { sheetSpace, WIDE_PX } from './panelState'
 import { BOARD_WIDTH, isField, normalizedPoint, useFloorPlanViewport } from './useFloorPlanViewport'
 
 const colors: Record<BoundaryTool, string> = {
@@ -45,8 +47,10 @@ interface Props {
   busy?: boolean
   /** Shows a result that was not chosen yet: it can be looked at, not edited */
   readOnly?: boolean
-  /** Part of the plan to show and mark; a new object shows it again */
-  focus: { area: PlanArea } | null
+  /** Part of the plan to show, and to mark unless it is `plain`; a new object shows it again */
+  focus: { area: PlanArea; plain?: boolean } | null
+  /** Why a clicked place is no room: its area and gaps on the plan, and the explanation */
+  asked: { point: Point2; path: string; gaps: PlanGap[]; card: ReactNode } | null
   /** Actions of the selected room, shown next to it */
   actions: ReactNode
   onTool: (tool: Tool) => void
@@ -54,6 +58,9 @@ interface Props {
   onSnap: (value: boolean) => void
   onShowWalls: (show: boolean) => void
   onSelectRoom: (id: number) => void
+  /** A place that is no room was clicked */
+  onAsk: (point: Point2) => void
+  onAskClose: () => void
   onBoundary: (edit: BoundaryEdit) => void
   onUndo: () => void
   onCancel: () => void
@@ -61,8 +68,10 @@ interface Props {
 }
 
 const ACTIONS_WIDTH = 256
+/** Corner that the explanation of an area covers, with some space around it */
+const ANSWER_SIZE = { width: 330, height: 440 }
 
-export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom, tool, thicknessM, snap, showWalls, canUndo, busy = false, readOnly = false, focus, actions, onTool, onThicknessM, onSnap, onShowWalls, onSelectRoom, onBoundary, onUndo, onCancel, onReturn }: Props) {
+export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom, tool, thicknessM, snap, showWalls, canUndo, busy = false, readOnly = false, focus, asked, actions, onTool, onThicknessM, onSnap, onShowWalls, onSelectRoom, onAsk, onAskClose, onBoundary, onUndo, onCancel, onReturn }: Props) {
   const units = useUnits()
   // Rendered into the body, outside the app element that carries the theme
   const night = useNight()
@@ -71,6 +80,8 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
   const [legendOpen, setLegendOpen] = useState(false)
   const [draft, setDraft] = useState<BoundaryEdit | null>(null)
   const stroke = useRef<BoundaryEdit | null>(null)
+  const pressed = useRef<Point2 | null>(null)
+  const toolbar = useRef<HTMLDivElement>(null)
   const cancelStroke = useCallback(() => {
     stroke.current = null
     setDraft(null)
@@ -85,8 +96,11 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
   const yScale = boardHeight / 1000
 
   useEffect(() => {
-    if (focus) showArea(focus.area)
-  }, [focus, showArea])
+    if (!focus) return
+    // The toolbar lies over the plan, and so does the side panel on narrow screens
+    const top = (toolbar.current?.getBoundingClientRect().bottom ?? 0) - (viewport.current?.getBoundingClientRect().top ?? 0)
+    showArea(focus.area, { top: Math.max(0, top), bottom: window.innerWidth < WIDE_PX ? sheetSpace() * window.innerHeight : 0 })
+  }, [focus, showArea, viewport])
 
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
@@ -97,8 +111,9 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
         event.preventDefault()
         if (!event.shiftKey && !readOnly) onUndo()
       } else if (event.key === 'Escape') {
-        // Esc first drops a stroke in progress, then leaves the workspace
+        // Esc first drops a stroke in progress, then the explanation, then leaves the workspace
         if (stroke.current) cancelStroke()
+        else if (asked) onAskClose()
         else onReturn()
       } else if (!mod && !event.altKey && rooms !== null && !readOnly) {
         const next = TOOLS.find(value => TOOL_KEY[value] === event.key.toLowerCase())
@@ -110,7 +125,7 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
     }
     window.addEventListener('keydown', down)
     return () => window.removeEventListener('keydown', down)
-  }, [onReturn, onUndo, onTool, cancelStroke, rooms, readOnly, setPanMode])
+  }, [onReturn, onUndo, onTool, onAskClose, asked, cancelStroke, rooms, readOnly, setPanMode])
 
   // The SVG is stretched to the board with preserveAspectRatio="none", so
   // its rendered bounds are the authoritative image coordinate frame.
@@ -133,11 +148,18 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
     top: Math.max(120, Math.min(size.height - 330, transform.y + room.labelY * boardHeight * transform.scale + 28)),
   } : null
 
+  // The explanation goes to the bottom corner that hides fewer gaps
+  const hidden = (right: boolean) => (asked?.gaps ?? []).filter(gap => {
+    const x = transform.x + (gap.from.x + gap.to.x) / 2 * BOARD_WIDTH * transform.scale, y = transform.y + (gap.from.y + gap.to.y) / 2 * boardHeight * transform.scale
+    return y > size.height - ANSWER_SIZE.height && (right ? x > size.width - ANSWER_SIZE.width : x < ANSWER_SIZE.width)
+  }).length
+  const answerSide = hidden(true) < hidden(false) ? 'right-5' : 'left-5'
+
   const drawing = rooms !== null && !readOnly && tool !== 'select' && !panMode
 
   return (
     <section data-night={night} className="pointer-events-auto fixed inset-0 z-[25] bg-ground/98 text-ink lg:right-(--panel)" aria-label={t('2D floor plan workspace')} aria-busy={busy}>
-      <div className="absolute inset-x-3 top-16 z-10 flex flex-wrap items-center gap-1 rounded-2xl border border-line bg-card/95 p-2 shadow-xl backdrop-blur lg:left-5 lg:right-5">
+      <div ref={toolbar} className="absolute inset-x-3 top-16 z-10 flex flex-wrap items-center gap-1 rounded-2xl border border-line bg-card/95 p-2 shadow-xl backdrop-blur lg:left-5 lg:right-5">
         <strong className="mr-2 px-2 text-sm">{t('2D floor plan editor')}</strong>
         {TOOLS.map(value => (
           <button key={value} type="button" aria-pressed={!panMode && tool === value} title={`${t(TOOL_LABEL[value])} (${TOOL_KEY[value].toUpperCase()})`} aria-label={t(TOOL_LABEL[value])}
@@ -210,6 +232,15 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
             }}
             onPointerCancel={cancelStroke}>
             {drawing && <rect width="1000" height={boardHeight} fill="transparent" />}
+            {!drawing && rooms !== null && <rect data-floor-plan-ground width="1000" height={boardHeight} fill="transparent" className="cursor-help"
+              onPointerDown={event => { pressed.current = { x: event.clientX, y: event.clientY } }}
+              onClick={event => {
+                // A drag that ends here is no click
+                const from = pressed.current
+                if (tool !== 'select' || !from || Math.hypot(event.clientX - from.x, event.clientY - from.y) > 8) return
+                const box = event.currentTarget.getBoundingClientRect()
+                onAsk({ x: (event.clientX - box.left) / positive(box.width), y: (event.clientY - box.top) / positive(box.height) })
+              }} />}
             {showRooms && rooms?.map(room => {
               const selected = selectedRoom === room.id
               const dimmed = selectedRoom !== null && !selected
@@ -220,7 +251,25 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
                 <text pointerEvents="none" x={room.labelX * 1000} y={room.labelY * boardHeight} textAnchor="middle" dominantBaseline="middle" fontSize={selected ? 30 : 24} fontWeight="bold" fill={selected ? '#4338ca' : outdoor ? '#166534' : '#15803d'} stroke="white" strokeWidth={4} paintOrder="stroke" opacity={dimmed ? 0.25 : 1}>{room.name || t('Room {n}', { n: room.id })}</text>
               </g>
             })}
-            {focus && <rect data-focus-marker pointerEvents="none" x={focus.area.x * BOARD_WIDTH} y={focus.area.y * boardHeight} width={focus.area.width * BOARD_WIDTH} height={focus.area.height * boardHeight} rx={6 / transform.scale} fill="none" stroke="#d97706" strokeWidth={3 / transform.scale} strokeDasharray={`${8 / transform.scale} ${5 / transform.scale}`} />}
+            {asked && <g data-asked-area pointerEvents="none">
+              {asked.path && <path d={asked.path} transform={`scale(1 ${yScale})`} fill="#db2777" fillOpacity={0.22} shapeRendering="crispEdges" />}
+              {asked.gaps.map((gap, i) => {
+                const x1 = gap.from.x * BOARD_WIDTH, y1 = gap.from.y * boardHeight, x2 = gap.to.x * BOARD_WIDTH, y2 = gap.to.y * boardHeight
+                // At least this large on the screen: a gap can be a few pixels wide
+                const radius = Math.max(16 / transform.scale, Math.hypot(x2 - x1, y2 - y1) / 2 + 6 / transform.scale)
+                const x = (x1 + x2) / 2, y = (y1 + y2) / 2
+                return <g key={i} data-gap-marker={i + 1}>
+                  <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="white" strokeWidth={8 / transform.scale} strokeLinecap="round" />
+                  <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#db2777" strokeWidth={4 / transform.scale} strokeLinecap="round" />
+                  <circle cx={x} cy={y} r={radius} fill="none" stroke="white" strokeWidth={5 / transform.scale} />
+                  <circle cx={x} cy={y} r={radius} fill="none" stroke="#db2777" strokeWidth={2.5 / transform.scale} />
+                  <circle cx={x + radius * 0.71} cy={y - radius * 0.71} r={10 / transform.scale} fill="#db2777" stroke="white" strokeWidth={1.5 / transform.scale} />
+                  <text x={x + radius * 0.71} y={y - radius * 0.71} textAnchor="middle" dominantBaseline="central" fontSize={12 / transform.scale} fontWeight="bold" fill="white">{i + 1}</text>
+                </g>
+              })}
+              <circle data-asked-point cx={asked.point.x * BOARD_WIDTH} cy={asked.point.y * boardHeight} r={5 / transform.scale} fill="#db2777" stroke="white" strokeWidth={2 / transform.scale} />
+            </g>}
+            {focus && !focus.plain && <rect data-focus-marker pointerEvents="none" x={focus.area.x * BOARD_WIDTH} y={focus.area.y * boardHeight} width={focus.area.width * BOARD_WIDTH} height={focus.area.height * boardHeight} rx={6 / transform.scale} fill="none" stroke="#d97706" strokeWidth={3 / transform.scale} strokeDasharray={`${8 / transform.scale} ${5 / transform.scale}`} />}
             {draft && <line pointerEvents="none" x1={draft.from.x * 1000} y1={draft.from.y * boardHeight} x2={draft.to.x * 1000} y2={draft.to.y * boardHeight} stroke={colors[draft.tool]} strokeWidth={Math.max(2, draft.thicknessM / positive(plan.width) * 1000)} strokeLinecap="round" strokeOpacity={0.85} strokeDasharray={draft.tool === 'erase' ? '8 4' : undefined} />}
           </svg>
         </div>
@@ -232,6 +281,7 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
         {tool === 'outdoor' && <p className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 rounded-full bg-lime-100/95 px-4 py-2 text-xs text-lime-950 shadow">{t('Trace a closed outdoor boundary. The enclosed region defaults to a roofless patio; select it to change it to garden or lawn.')}</p>}
         <p className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-card/90 px-4 py-2 text-xs text-ink-2 shadow">{t('Wheel or pinch to zoom · drag with the hand tool, middle button or Space to pan')}</p>
       </div>
+      {asked && <div className={`absolute bottom-16 ${answerSide} z-[5] hidden max-h-[60%] w-72 overflow-y-auto rounded-xl border border-line bg-card p-3 shadow-xl lg:block`}>{asked.card}</div>}
       {/* On narrow screens the side panel lies over the plan and has the same actions */}
       {actions && anchor && <div data-room-popover className="absolute z-[5] hidden rounded-xl border border-line bg-card p-3 shadow-xl lg:block" style={{ width: ACTIONS_WIDTH, left: anchor.left, top: anchor.top + 64 }}>{actions}</div>}
     </section>

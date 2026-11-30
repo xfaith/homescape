@@ -2156,5 +2156,22 @@
  "Top left corner of the plan": "Linkerbovenhoek van de plattegrond",
  "Top right corner of the plan": "Rechterbovenhoek van de plattegrond",
  "Wall color": "Kleur van de muren",
- "Which result looks right?": "Welk resultaat klopt?"
+ "Which result looks right?": "Welk resultaat klopt?",
+ "This area is closed, but at {area} it is too small to be a room. If it belongs to the room next to it, erase what separates them.": "Dit gebied is gesloten, maar met {area} te klein voor een kamer. Hoort het bij de kamer ernaast, gum dan weg wat ze scheidt.",
+ "This area ({area}) is closed, but too narrow to be a room. If it belongs to the room next to it, erase what separates them.": "Dit gebied ({area}) is gesloten, maar te smal voor een kamer. Hoort het bij de kamer ernaast, gum dan weg wat ze scheidt.",
+ "This area ({area}) is closed, but too irregular to be a room. Erase walls that are not real, or add missing ones.": "Dit gebied ({area}) is gesloten, maar te onregelmatig voor een kamer. Gum muren weg die er niet zijn of voeg ontbrekende muren toe.",
+ "Why is this not a room?": "Waarom is dit geen kamer?",
+ "This area ({area}) is open at {count} marked gaps, so it counts as outside. Close them all to make it a room.": {"one": "Dit gebied ({area}) is open bij {count} gemarkeerde opening en telt daarom als buiten. Sluit de opening om er een kamer van te maken.", "other": "Dit gebied ({area}) is open bij {count} gemarkeerde openingen en telt daarom als buiten. Sluit ze allemaal om er een kamer van te maken."},
+ "A room needs at least {area}.": "Een kamer moet minstens {area} zijn.",
+ "You left this room out. It stays left out when you detect rooms again.": "Je hebt deze kamer uitgesloten. Dat blijft zo als je opnieuw kamers detecteert.",
+ "Bring this room back": "Deze kamer terughalen",
+ "This place is marked as a wall or an opening. If it is neither, such as furniture, remove it with Erase.": "Deze plek is gemarkeerd als muur of opening. Is het geen van beide, bijvoorbeeld een meubelstuk, verwijder het dan met Gummen.",
+ "This area is closed and should be a room. Detect rooms again.": "Dit gebied is gesloten en zou een kamer moeten zijn. Detecteer de kamers opnieuw.",
+ "This area is outside, or too much of its outline is open to mark single gaps. Add the missing walls, or trace a patio or garden with Outdoor boundary. If many walls are missing, try another floor plan type.": "Dit gebied ligt buiten, of de omtrek is te ver open om losse openingen te markeren. Voeg de ontbrekende muren toe, of teken een terras of tuin na met Buitengrens. Ontbreken er veel muren, probeer dan een ander type plattegrond.",
+ "Gap {n}: {width} wide": "Opening {n}: {width} breed",
+ "Show on plan": "Op de plattegrond tonen",
+ "Close gap {n} with:": "Opening {n} sluiten met:",
+ "Close the gap with:": "Opening sluiten met:",
+ "You can also paint over the gap yourself. Undo takes it back.": "Je kunt ook zelf over de opening tekenen. Met Ongedaan maken draai je het terug.",
+ "Is a room missing? Click that place on the plan to see why.": "Ontbreekt er een kamer? Klik op die plek op de plattegrond om te zien waarom."
 }

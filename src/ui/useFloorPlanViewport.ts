@@ -70,15 +70,17 @@ export function useFloorPlanViewport({ aspect, image, dragPan, onPinch }: Option
     return () => observer.disconnect()
   }, [fit, image])
 
-  /** Centers a part of the image and zooms in on it, with some of its surroundings */
-  const showArea = useCallback((area: { x: number; y: number; width: number; height: number }) => {
+  /** Centers a part of the image and zooms in on it, with some of its surroundings. `covered`: pixels hidden by other surfaces. */
+  const showArea = useCallback((area: { x: number; y: number; width: number; height: number }, covered = { top: 0, bottom: 0 }) => {
     const node = viewport.current
     if (!node) return
     const box = node.getBoundingClientRect()
-    const scale = Math.max(0.05, Math.min(4, (box.width * 0.5) / positive(area.width * BOARD_WIDTH), (box.height * 0.5) / positive(area.height * boardHeight)))
+    // At least a narrow strip, so a tall panel never turns the size negative
+    const height = Math.max(80, box.height - covered.top - covered.bottom)
+    const scale = Math.max(0.05, Math.min(4, (box.width * 0.5) / positive(area.width * BOARD_WIDTH), (height * 0.5) / positive(area.height * boardHeight)))
     setTransform({
       x: box.width / 2 - (area.x + area.width / 2) * BOARD_WIDTH * scale,
-      y: box.height / 2 - (area.y + area.height / 2) * boardHeight * scale,
+      y: covered.top + height / 2 - (area.y + area.height / 2) * boardHeight * scale,
       scale,
     })
   }, [boardHeight])

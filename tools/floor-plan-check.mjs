@@ -27,6 +27,7 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   const polarity = await import('/src/model/floorPlanPolarity.ts')
   const auto = await import('/src/model/floorPlanAuto.ts')
   const cleanup = await import('/src/model/floorPlanCleanup.ts')
+  const planGaps = await import('/src/model/floorPlanGaps.ts')
   const detector = await import('/src/model/floorPlanDetector.ts')
   const imageModel = await import('/src/model/floorPlanImage.ts')
   const regions = await import('/src/model/floorPlanRegions.ts')
@@ -472,11 +473,11 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
 
   // A gap in the outer wall lets the whole room leak outside. `gap` opens the top wall between two columns.
   const noEvidence = new Uint8Array(300 * 200)
-  const leak = (gap, evidence = noEvidence, more = () => {}) => guessCase(tools => {
+  const leak = (gap, evidence = noEvidence, more = () => {}, dark = noEvidence) => guessCase(tools => {
     for (const [from, to] of gap) tools.fill('structural', from, 20, to, 27, 0)
     for (const [from, to] of gap) for (let y = 20; y <= 27; y++) for (let x = from; x <= to; x++) tools.pixels.barrier[y * 300 + x] = 0
     more(tools)
-    cleanup.closeLeaks(tools.pixels, evidence, isPlanRoom)
+    cleanup.closeLeaks(tools.pixels, evidence, dark, isPlanRoom)
   }, [])
   const drawnLines = new Uint8Array(300 * 200)
   for (const y of [22, 25]) drawnLines.fill(1, y * 300 + 100, y * 300 + 150)
@@ -485,12 +486,21 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   check(frontDoor.has('doorways', 120, 23) && terraceDoor.has('windows', 150, 23) && drawnWindow.has('windows', 120, 23) && !drawnWindow.has('doorways', 120, 23), 'a closed gap is a door when it is as narrow as one and has no drawn lines, else a window')
   const erased = leak([[100, 144]], noEvidence, ({ pixels }) => { for (let y = 20; y <= 27; y++) pixels.manual[y * 300 + 120] = 4 })
   check(erased.areaAt(150, 100) > inner * 1.5, 'a gap that the user erased stays open')
+  // The short piece of wall between a corner and a door (0.24 m) was not found; the door beside it was painted
+  const jambDark = new Uint8Array(300 * 200)
+  for (let y = 20; y <= 27; y++) jambDark.fill(1, y * 300 + 28, y * 300 + 40)
+  const paintedDoor = ({ fill }) => fill('manual', 40, 20, 81, 27, 2)
+  const jamb = leak([[28, 81]], noEvidence, paintedDoor, jambDark)
+  const blankJamb = leak([[28, 81]], noEvidence, paintedDoor)
+  const erasedJamb = leak([[28, 81]], noEvidence, tools => { paintedDoor(tools); for (let y = 20; y <= 27; y++) tools.pixels.manual[y * 300 + 33] = 4 }, jambDark)
+  check(Math.abs(jamb.areaAt(150, 100) / inner - 1) < .01 && jamb.has('structural', 33, 23) && !jamb.has('windows', 33, 23) && !jamb.has('doorways', 33, 23) && jamb.has('manual', 60, 23), 'a short drawn piece of wall between a corner and a painted door counts as wall')
+  check(blankJamb.areaAt(150, 100) > inner * 1.5 && erasedJamb.areaAt(150, 100) > inner * 1.5, 'beside a corner, a gap without a drawn wall and one the user erased stay open')
   // Posts of a porch: more gap than wall, so it is no room
   const porch = guessCase(({ pixels }) => {
     pixels.structural.fill(0); pixels.barrier.fill(0)
     for (const [x0, x1] of [[40, 50], [100, 110], [160, 170]]) for (const y0 of [40, 120]) for (let y = y0; y < y0 + 8; y++) for (let x = x0; x <= x1; x++) pixels.structural[y * 300 + x] = pixels.barrier[y * 300 + x] = 1
     for (const x0 of [40, 163]) for (let y = 40; y < 128; y++) for (let x = x0; x < x0 + 8; x++) pixels.structural[y * 300 + x] = pixels.barrier[y * 300 + x] = 1
-    cleanup.closeLeaks(pixels, noEvidence, isPlanRoom)
+    cleanup.closeLeaks(pixels, noEvidence, noEvidence, isPlanRoom)
   }, [])
   check(!porch.has('windows', 75, 43) && !porch.has('doorways', 75, 43) && porch.areaAt(75, 80) > 15, 'space between posts is not closed')
 
@@ -500,6 +510,44 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   check(sliver.has('doorways', 151, 100) && !sliver.has('windows', 147, 50) && sliver.has('barrier', 147, 50) && untrimmed.has('windows', 151, 100), 'a thin edge along a wall is cut off an opening, so a door keeps its width')
   const evenWindow = guessCase(({ fill }) => fill('windows', 268, 60, 270, 110), ['trimOpenings'])
   check(evenWindow.has('windows', 269, 80), 'a window that is thin all along stays whole')
+
+  // Why a place is no room: a mask of 300 x 200 cells, 2 cm each, with walls 8 cells thick around the middle
+  {
+    const why = (build, point, { rooms = [], excluded = [], outer = true } = {}) => {
+      const width = 300, height = 200, data = new Uint8ClampedArray(width * height * 4)
+      const fill = (x0, y0, x1, y1, value = 210) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) data[(y * width + x) * 4 + 3] = value }
+      if (outer) { fill(20, 20, 279, 27); fill(20, 172, 279, 179); fill(20, 20, 27, 179); fill(272, 20, 279, 179) }
+      build(fill)
+      return planGaps.explainArea({ data, width, height }, 6, { x: point[0] / width, y: point[1] / height }, rooms, excluded, 1.5)
+    }
+    const gapAt = (gap, x, y, reach = 6) => Math.hypot((gap.from.x + gap.to.x) / 2 * 300 - x, (gap.from.y + gap.to.y) / 2 * 200 - y) < reach
+    const corner = why(fill => fill(28, 20, 39, 27, 0), [150, 100])
+    check(corner.kind === 'open' && corner.gaps.length === 1 && gapAt(corner.gaps[0], 33.5, 23.5) && near(corner.gaps[0].widthM, .24, .03) && near(corner.area, inner, .5), `the gap beside a corner is found, with its size (${corner.gaps?.map(gap => gap.widthM.toFixed(2))})`)
+    const twoGaps = why(fill => { fill(100, 20, 144, 27, 0); fill(272, 80, 279, 99, 0) }, [60, 150])
+    check(twoGaps.kind === 'open' && twoGaps.gaps.length === 2 && twoGaps.gaps.some(gap => gapAt(gap, 122, 23.5)) && twoGaps.gaps.some(gap => gapAt(gap, 275.5, 89.5)), 'every gap of an area is found')
+    const pixelGap = why(fill => fill(150, 20, 150, 27, 0), [60, 150])
+    check(pixelGap.kind === 'open' && pixelGap.gaps.length === 1 && gapAt(pixelGap.gaps[0], 150, 23.5) && near(pixelGap.gaps[0].widthM, .02, .01), 'a gap of a single pixel is found')
+    // Behind a cupboard that nearly closes off a corner: its narrow side is not the gap
+    const nook = why(fill => { fill(28, 60, 50, 64); fill(56, 28, 60, 64); fill(200, 172, 239, 179, 0) }, [40, 44])
+    check(nook.kind === 'open' && nook.gaps.length === 1 && gapAt(nook.gaps[0], 219.5, 175.5), 'a nook behind furniture is part of the larger area around it')
+    // Cut off by the edge of the image, with part of the wall still on it; without any of it, a whole side is missing
+    const cutOff = why(fill => { fill(0, 60, 120, 67); fill(0, 130, 120, 137); fill(113, 60, 120, 137); fill(0, 60, 5, 105) }, [60, 100], { outer: false })
+    const wholeSide = why(fill => { fill(0, 60, 120, 67); fill(0, 130, 120, 137); fill(113, 60, 120, 137) }, [60, 100], { outer: false })
+    check(cutOff.kind === 'open' && cutOff.gaps.length === 1 && gapAt(cutOff.gaps[0], 3, 117.5) && wholeSide.kind === 'outside', 'a room that is cut off by the edge of the image is open there')
+    const noWalls = [why(() => {}, [10, 10]), why(() => {}, [290, 190]), why(fill => fill(28, 20, 271, 27, 0), [150, 100]), why(() => {}, [150, 100], { outer: false }), why(fill => fill(0, 190, 299, 192), [150, 186])]
+    check(noWalls.every(answer => answer.kind === 'outside'), `places outside, and a room without one of its walls, get no gaps (${noWalls.map(answer => answer.kind)})`)
+    const smallArea = why(fill => { fill(28, 78, 78, 81); fill(78, 28, 81, 81) }, [50, 50]), narrowArea = why(fill => fill(56, 28, 59, 171), [38, 100])
+    const closedRoom = why(() => {}, [150, 100])
+    check(smallArea.kind === 'closed' && smallArea.problem === 'small' && near(smallArea.area, 1, .05) && narrowArea.kind === 'closed' && narrowArea.problem === 'narrow' && closedRoom.kind === 'outdated', 'a closed area that is no room says why')
+    const onWall = why(() => {}, [24, 100]), asRoom = why(() => {}, [150, 100], { rooms: [box(7, 200, 200, 600, 600)] }), leftOut = why(() => {}, [150, 100], { excluded: [box(1, 0, 0, 50, 50), box(2, 200, 200, 600, 600)] })
+    check(onWall.kind === 'wall' && asRoom.kind === 'room' && asRoom.room === 7 && leftOut.kind === 'excluded' && leftOut.index === 1, 'walls, rooms and rooms the user left out are told apart')
+    // A point exactly between two rows of a region must not miss both
+    const rowRoom = { ...box(3, 0, 0, 1000, 1000), regionPath: 'M0 499.9999h1000v5h-1000Z M0 480h1000v19.9998h-1000Z' }
+    check(why(() => {}, [150, 99.99999], { rooms: [rowRoom] }).kind === 'room', 'a point between two rows of a room belongs to it')
+    const stroke = planGaps.closingEdit({ from: { x: .1, y: .2 }, to: { x: .3, y: .2 }, widthM: 2 }, 'door', .2, 10, 1.5)
+    const tinyStroke = planGaps.closingEdit({ from: { x: .1, y: .2 }, to: { x: .1, y: .203 }, widthM: .02 }, 'wall', .2, 10, 1.5)
+    check(stroke.tool === 'door' && near(stroke.from.x, .107, .0001) && near(stroke.to.x, .293, .0001) && stroke.thicknessM === .2 && tinyStroke.from.y > .2 && tinyStroke.to.y < .203 && tinyStroke.from.y < tinyStroke.to.y, 'a closing stroke reaches just into both walls and keeps its direction')
+  }
 
   // Ranking: a page frame goes around the plan, an open plan does not; rooms should have doors
   const ranked = (rooms, openings = []) => {
@@ -1370,6 +1418,147 @@ await lab.locator('[data-calibration-status="single"]').waitFor()
 report(true, 'the Scale step opens with the kept measurement, ready to apply')
 report(!labErrors.length, `no page errors ${labErrors.join('; ')}`)
 await studio.close()
+
+// Asking why a place is no room. The plan: two rooms (the left one is open beside its corner), and a closet of 1 m²
+{
+  const asking = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-GB' })
+  const asker = await asking.newPage()
+  const askErrors = []
+  asker.on('pageerror', error => askErrors.push(error.message))
+  asker.on('console', message => { if (message.type() === 'error') askErrors.push(message.text()) })
+  await asker.goto(BASE)
+  await asker.waitForSelector('body[data-ready="1"]')
+  await asker.evaluate(() => { window.__homescape.setMode('edit'); window.__homescape.getState().layout.addLevel({}) })
+  const openPlan = Buffer.from(await asker.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1200
+    canvas.height = 900
+    const context = canvas.getContext('2d')
+    context.fillStyle = '#fff'
+    context.fillRect(0, 0, 1200, 900)
+    context.fillStyle = '#000'
+    for (const area of [[100, 100, 1000, 20], [100, 780, 1000, 20], [100, 100, 20, 700], [1080, 100, 20, 700], [590, 100, 20, 700], [960, 220, 120, 20], [960, 120, 20, 120]]) context.fillRect(...area)
+    // 25 cm open beside the corner: too narrow for a door and too wide to be repaired
+    context.clearRect(120, 100, 25, 20)
+    return canvas.toDataURL('image/png').split(',')[1]
+  }), 'base64')
+  await asker.getByLabel('Upload reference image').setInputFiles({ name: 'open.png', mimeType: 'image/png', buffer: openPlan })
+  await asker.locator('[data-image-next]').click()
+  await asker.locator('#reference-width').fill('12 m')
+  await asker.locator('#reference-width').press('Enter')
+  await asker.locator('[data-continue-detect]').click()
+  await asker.locator('[data-plan-type="simple"]').click()
+  await asker.locator('[data-detect]').click()
+  const askOverlay = asker.locator('[data-floor-plan-overlay]')
+  const askSession = () => asker.evaluate(() => {
+    const session = Object.values(window.__homescape.floorPlan().sessions)[0]
+    return session && { rooms: session.rooms?.length ?? null, edits: session.edits, excluded: session.excluded.length, selected: session.selectedRoom, history: session.history.length }
+  })
+  await asker.waitForFunction(() => Object.values(window.__homescape.floorPlan().sessions)[0]?.rooms?.length)
+  await asker.locator('[data-floor-plan-workspace]').locator('xpath=ancestor::section[@aria-busy="false"]').waitFor()
+  /** Position of a point of the drawing on the screen */
+  const askAt = async (x, y) => { const rect = await askOverlay.boundingBox(); return [rect.x + rect.width * x / 1200, rect.y + rect.height * y / 900] }
+  const askClick = async (x, y) => asker.mouse.click(...await askAt(x, y))
+  const card = asker.locator('[data-area-place="plan"]')
+  const answered = kind => asker.locator(`[data-area-place="plan"][data-area-answer="${kind}"]`).waitFor({ timeout: 5000 }).then(() => true, () => false)
+  const atFirst = await askSession()
+  await askClick(350, 450)
+  const openAnswer = await answered('open')
+  const markerBox = await asker.locator('[data-gap-marker] line').first().evaluate(node => { const rect = node.getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 } })
+  const [gapX, gapY] = await askAt(132, 110)
+  report(atFirst.rooms === 1 && openAnswer && await asker.locator('[data-gap-marker]').count() === 1 && Math.hypot(markerBox.x - gapX, markerBox.y - gapY) < 12 && await card.locator('[data-area-gap]').count() === 1, 'a click on a missing room marks the gap where it is open')
+  report(await card.locator('[data-area-fix="wall"]').count() === 1 && await card.locator('[data-area-fix="door"]').count() === 0 && /0\.2\d m|2\d cm/.test(await card.locator('[data-area-gap]').innerText()) && JSON.stringify(await askSession()) === JSON.stringify(atFirst), 'a narrow gap can only become wall, and asking changes nothing')
+  await asker.screenshot({ path: 'shots/floor-plan-gap.png' })
+  const cardBox = await card.boundingBox()
+  report(cardBox.x >= 0 && cardBox.y + cardBox.height <= 900 && !(gapX > cardBox.x && gapX < cardBox.x + cardBox.width && gapY > cardBox.y && gapY < cardBox.y + cardBox.height), 'the explanation is on the screen and does not cover the gap')
+  const boardBefore = await askOverlay.locator('..').getAttribute('style')
+  await card.locator('[data-area-gap="1"]').click()
+  const zoomedToGap = await asker.waitForFunction(before => document.querySelector('[data-floor-plan-overlay]').parentElement.getAttribute('style') !== before, boardBefore, { timeout: 5000 }).then(() => true, () => false)
+  const shownGap = await asker.locator('[data-gap-marker] line').first().evaluate(node => { const rect = node.getBoundingClientRect(); return rect.x > 0 && rect.x < innerWidth && rect.y > 60 && rect.y < innerHeight })
+  report(zoomedToGap && shownGap && await asker.locator('[data-focus-marker]').count() === 0, 'a gap in the list can be shown up close')
+  await asker.getByLabel('Fit to view').click()
+  await asker.keyboard.press('Escape')
+  report(await card.count() === 0 && await asker.locator('[data-asked-area]').count() === 0 && await asker.locator('[data-floor-plan-workspace]').isVisible(), 'Escape closes the explanation first and keeps the editor open')
+  await askClick(350, 450)
+  await answered('open')
+  await card.locator('[data-area-fix="wall"]').click()
+  const became = await asker.waitForFunction(() => { const session = Object.values(window.__homescape.floorPlan().sessions)[0]; return session.rooms.length === 2 && session.selectedRoom !== null }, null, { timeout: 8000 }).then(() => true, () => false)
+  const closedState = await askSession()
+  report(became && closedState.edits.length === 1 && closedState.edits[0].tool === 'wall' && closedState.history === atFirst.history + 1 && await card.count() === 0 && await asker.locator('[data-room-popover]').isVisible(), 'closing the gap makes the area a room and selects it')
+  await asker.keyboard.press('Control+z')
+  await asker.waitForFunction(() => Object.values(window.__homescape.floorPlan().sessions)[0].rooms.length === 1)
+  await askClick(350, 450)
+  report(await answered('open') && (await askSession()).edits.length === 0, 'closing a gap is one undo step, and the place can be asked about again')
+  await card.locator('[data-area-fix="wall"]').click()
+  await asker.locator('[data-room-popover] [data-room-exclude]').click()
+  await askClick(350, 450)
+  const leftOutShown = await answered('excluded')
+  await card.locator('[data-area-restore]').click()
+  const restored = await asker.waitForFunction(() => { const session = Object.values(window.__homescape.floorPlan().sessions)[0]; return session.rooms.length === 2 && !session.excluded.length && session.selectedRoom !== null }, null, { timeout: 5000 }).then(() => true, () => false)
+  report(leftOutShown && restored && await card.count() === 0, 'a room that was left out says so and can be brought back')
+  await askClick(1030, 170)
+  const smallShown = await answered('closed') && /too small/.test(await card.innerText())
+  await askClick(110, 450)
+  const wallShown = await answered('wall')
+  await askClick(40, 850)
+  const outsideShown = await answered('outside')
+  report(smallShown && wallShown && outsideShown && await asker.locator('[data-gap-marker]').count() === 0 && (await askSession()).selected === null, 'closed areas, walls and places outside are explained without marking gaps')
+  await card.locator('[data-area-close]').click()
+  const [dragX, dragY] = await askAt(40, 300)
+  await asker.mouse.move(dragX, dragY)
+  await asker.mouse.down()
+  await asker.mouse.move(dragX + 2, dragY + 60, { steps: 4 })
+  await asker.mouse.up()
+  await asker.waitForTimeout(300)
+  const afterDrag = await card.count()
+  await asker.getByTitle('Add wall').click()
+  await askClick(40, 850)
+  await asker.waitForTimeout(300)
+  report(afterDrag === 0 && await card.count() === 0, 'a drag and a click with a drawing tool ask nothing')
+  await asker.getByTitle('Select room').click()
+  // Open the left room at the bottom left, where the explanation usually is
+  await asker.getByTitle('Erase').click()
+  await asker.mouse.move(...await askAt(132, 765))
+  await asker.mouse.down()
+  await asker.mouse.move(...await askAt(132, 815), { steps: 5 })
+  await asker.mouse.up()
+  await asker.waitForFunction(() => Object.values(window.__homescape.floorPlan().sessions)[0].rooms.length === 1)
+  await asker.getByTitle('Select room').click()
+  await askClick(350, 450)
+  await answered('open')
+  const lowGap = await asker.locator('[data-gap-marker] line').first().boundingBox(), sideBox = await card.boundingBox()
+  report(lowGap.y > 450 && lowGap.x < 400 && sideBox.x > lowGap.x + 100, 'the explanation moves to the other side when it would cover the gap')
+  await asker.setViewportSize({ width: 390, height: 844 })
+  await asker.getByLabel('Fit to view').click()
+  await asker.waitForTimeout(300)
+  await askClick(40, 30)
+  const panelCard = asker.locator('[data-area-place="panel"][data-area-answer="outside"]')
+  await panelCard.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {})
+  await asker.waitForTimeout(200)
+  const titleSeen = await panelCard.locator('strong').evaluate(node => { const rect = node.getBoundingClientRect(); const top = document.elementFromPoint(rect.x + 5, rect.y + rect.height / 2); return node === top || node.contains(top) }).catch(() => false)
+  const panelBox = await panelCard.boundingBox()
+  report(titleSeen && Boolean(panelBox) && panelBox.x >= 0 && panelBox.x + panelBox.width <= 390 && !await card.isVisible() && await panelCard.evaluate(node => node.scrollWidth <= node.clientWidth), 'on a phone the explanation is in the side panel, scrolled into view')
+  await asker.screenshot({ path: 'shots/floor-plan-gap-phone.png' })
+  await askClick(190, 165)
+  const phoneGap = asker.locator('[data-area-place="panel"] [data-area-gap="1"]')
+  await phoneGap.click()
+  await asker.waitForTimeout(300)
+  const phoneSeen = await asker.locator('[data-gap-marker] line').first().evaluate(node => { const rect = node.getBoundingClientRect(); return Boolean(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.closest('[data-floor-plan-workspace]')) })
+  report(phoneSeen, 'on a phone a gap is shown above the side panel')
+  await asker.setViewportSize({ width: 1440, height: 900 })
+  // Another image: the place that was asked about means another place there
+  await asker.locator('[data-reference-plan] [data-guide-step="image"]').click()
+  await asker.locator('[data-image-editor]').waitFor()
+  await asker.getByRole('button', { name: 'Turn right' }).click()
+  await asker.locator('[data-image-next]').click()
+  await asker.locator('[data-reference-plan] [data-guide-step="detect"]').click()
+  await asker.locator('[data-detect]').click()
+  await asker.waitForFunction(() => Object.values(window.__homescape.floorPlan().sessions)[0]?.wallMask)
+  await asker.waitForTimeout(500)
+  report(await asker.locator('[data-area-answer]').count() === 0 && await asker.locator('[data-asked-area]').count() === 0, 'an explanation never moves over to a changed image')
+  report(askErrors.length === 0, `no errors while asking about areas ${askErrors.slice(0, 2)}`)
+  await asking.close()
+}
 
 // Drafts: saved in the browser, and never at the cost of data that is already there
 const context = await browser.newContext({ locale: 'en-GB', acceptDownloads: true })

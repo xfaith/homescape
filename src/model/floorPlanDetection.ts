@@ -252,6 +252,15 @@ export function closeHatchGaps(
   return pass(pass(pass(pass(mask, true, true), false, true), true, false), false, false)
 }
 
+export type RoomProblem = 'small' | 'narrow' | 'irregular'
+
+/** Why a closed region is no room: too small, too narrow (a wall cavity) or too irregular. In metres; null when it is one. */
+export function roomProblem(area: number, width: number, depth: number, fill: number, minRoomArea: number): RoomProblem | null {
+  if (area < minRoomArea) return 'small'
+  if (width < 0.6 || depth < 0.6) return 'narrow'
+  return fill < 0.45 ? 'irregular' : null
+}
+
 /** Detection works on at most this many pixels per side */
 export const MAX_DETECTION_SIDE = 1024
 
@@ -1064,15 +1073,15 @@ if (options.suppressDetachedObjects) {
     }
   }
 
-  /** Too small, too narrow (a wall cavity) or too irregular regions are no rooms. In pixels. */
+  /** In pixels */
   const isRoom = (area: number, w: number, h: number) =>
-    area * metersPerPixel * metersPerPixel >= options.minRoomArea && w * metersPerPixel >= 0.6 && h * metersPerPixel >= 0.6 && area / (w * h) >= 0.45
+    !roomProblem(area * metersPerPixel * metersPerPixel, w * metersPerPixel, h * metersPerPixel, area / (w * h), options.minRoomArea)
   // What lies on both sides of a guess shows whether it makes sense
   const guesses: DetectedPixels = {
     width, height, metersPerPixel, manual, radius,
     barrier: expanded, structural: structuralWalls, windows: windowMask, doorways: doorwayMask, repairs: repairMask,
   }
-  closeLeaks(guesses, windowEvidence, isRoom)
+  closeLeaks(guesses, windowEvidence, dark, isRoom)
   absorbLeftovers(guesses, isRoom)
   trimOpenings(guesses)
   dropDoorsAlongWalls(guesses)
