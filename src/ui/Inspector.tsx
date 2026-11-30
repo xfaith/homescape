@@ -4,7 +4,7 @@ import { canToggle, toggle, turnOffAll } from '@/ha/actions'
 import { friendlyName, isActive, relativeTime, stateLabel } from '@/ha/derive'
 import { useHa } from '@/ha/store'
 import { bindingsOf, boundAnywhere, emitsLight, isBound, ledOf, ledSource } from '@/model/bindings'
-import { BEAM, BODY_COLORS, CATALOG, CONSOLE_LEN, consoleModel, GARAGE_DOOR, HINGED_DOOR, isSlidingDoor, isWallOpening, ITEM_PRESETS, OPENING_DOOR_H, OPENING_FULL_H, OPTIONS, RESIZABLE, RESIZABLE2, SLIDING_DOOR, sizeOf, TOP_COLORS, WALL_OPENING } from '@/model/catalog'
+import { BEAM, BODY_COLORS, CATALOG, CONSOLE_LEN, consoleModel, GARAGE_DOOR, gardenLightDimensions, HINGED_DOOR, isSlidingDoor, isWallOpening, ITEM_PRESETS, OPENING_DOOR_H, OPENING_FULL_H, OPTIONS, RESIZABLE, RESIZABLE2, SLIDING_DOOR, sizeOf, TOP_COLORS, WALL_OPENING } from '@/model/catalog'
 import { kindFor, modelName, variantFor } from '@/model/generate'
 import { doorSides, isOutdoor, isStreetSurface, rectsOf, openingMaxWidth, openingWallRun, ownsItem, roomArea, roomAt, WALL_IN, wallLengthAt, wallSnap, type Side } from '@/model/geometry'
 import { groupFamily, groupMates, heatingSummary } from '@/model/groups'
@@ -467,9 +467,11 @@ function FurnitureOptions({ item }: { item: Item }) {
   const range2 = RESIZABLE2[item.kind]
   const { updateItem, checkpoint } = useLayout.getState()
   if (!opt && !range) return null
-  // A kind can give its own default (the Christmas tree's len is its height, 2 m; a garage door is 2.4 m wide)
-  const len = item.len ?? (item.kind === 'garageDoor' ? GARAGE_DOOR.def : undefined) ?? (range && 'def' in range ? range.def : undefined) ?? CATALOG[item.kind].size[0]
-  const len2 = item.len2 ?? range2?.def ?? 0
+  // A kind can give its own default (the Christmas tree's len is its height, 2 m; a garage door is 2.4 m wide; a garden
+  // light is as high and as wide as its model)
+  const garden = item.kind === 'gardenLight' ? gardenLightDimensions(item.variant) : undefined
+  const len = item.len ?? garden?.height ?? (item.kind === 'garageDoor' ? GARAGE_DOOR.def : undefined) ?? (range && 'def' in range ? range.def : undefined) ?? CATALOG[item.kind].size[0]
+  const len2 = item.len2 ?? garden?.width ?? range2?.def ?? 0
   const isL = item.variant === 'lLeft' || item.variant === 'lRight'
   /**
    * Settings that change the length, shape or height go through the rules first; if the result does not fit, the reason is
@@ -590,12 +592,41 @@ function FurnitureOptions({ item }: { item: Item }) {
                 key={k}
                 type="button"
                 className={seg((item.variant ?? opt.variantDef ?? opt.variants![0][0]) === k)}
-                onClick={() => tryPatch({ variant: k, ...(opt.variantLen ? { len: opt.variantLen[k] } : {}), ...(opt.variantLen2 ? { len2: opt.variantLen2[k] } : {}), ...(item.kind === 'tv' ? { y: tvHeight(item, k) } : {}) }, true, label)}
+                onClick={() => tryPatch({ variant: k, ...(opt.variantLen ? { len: opt.variantLen[k] } : {}), ...(opt.variantLen2 ? { len2: opt.variantLen2[k] } : {}), ...(item.kind === 'tv' ? { y: tvHeight(item, k) } : {}), ...(item.kind === 'gardenLight' ? { len: undefined, len2: undefined } : {}) }, true, label)}
               >
                 {label}
               </button>
             ))}
           </div>
+        </div>
+      )}
+      {item.kind === 'gardenLight' && item.variant === 'spike' && (
+        <label className="grid gap-1.5">
+          <span className="flex justify-between text-[12px] font-semibold text-ink-2">
+            {t('Spotlight tilt')}
+            <span className="font-mono tabular-nums text-ink">{item.tilt ?? 20}°</span>
+          </span>
+          <input type="range" min={0} max={90} step={5} value={item.tilt ?? 20} onPointerDown={() => checkpoint()} onChange={(e) => updateItem(item.id, { tilt: Number(e.target.value) }, false)} />
+        </label>
+      )}
+      {item.kind === 'gardenLight' && (
+        // A solar light carries a small panel on top and, unbound, turns on by itself at night
+        <div className="grid gap-1.5">
+          <span className="text-[12px] font-semibold text-ink-2">{t('Power source')}</span>
+          <div className="flex gap-1.5">
+            {(
+              [
+                ['wired', t('Wired')],
+                ['solar', t('Solar')],
+                ['battery', t('Battery')],
+              ] as const
+            ).map(([k, label]) => (
+              <button key={k} type="button" className={seg((item.powerSource ?? 'wired') === k)} onClick={() => updateItem(item.id, { powerSource: k === 'wired' ? undefined : k })}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {item.powerSource === 'solar' && <span className="text-[11px] text-ink-3">{t('Unbound solar lights turn on automatically at night.')}</span>}
         </div>
       )}
       {item.kind === 'stairs' && (
