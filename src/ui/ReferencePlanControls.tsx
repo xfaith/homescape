@@ -51,7 +51,7 @@ function PlanUpload({ planKey, hasPlan }: { planKey: string; hasPlan: boolean })
       const layout = useLayout.getState()
       if (referenceKey(activeHomeId(layout), activeLevel(layout)?.id ?? '') === planKey) useView.getState().setPlan(true)
     } catch (error) {
-      setFailed(error instanceof Error && error.message ? error.message : t('Unable to load reference image. Use PNG or JPEG under 10 MB.'))
+      setFailed(error instanceof Error && error.message ? error.message : t('Unable to load reference image. Use PNG, JPEG or WebP under 10 MB.'))
     } finally {
       setBusy(false)
     }
@@ -61,7 +61,7 @@ function PlanUpload({ planKey, hasPlan }: { planKey: string; hasPlan: boolean })
     <div className="grid grid-cols-1 gap-2">
       <input
         type="file"
-        accept="image/png,image/jpeg,.json,application/json"
+        accept="image/png,image/jpeg,image/webp,.json,application/json"
         disabled={busy}
         aria-label={t('Upload reference image')}
         className="w-full cursor-pointer rounded-lg border border-line p-2 text-xs file:mr-3 file:min-h-9 file:cursor-pointer file:rounded-lg file:border-0 file:bg-brand file:px-4 file:font-medium file:text-white"
@@ -73,7 +73,7 @@ function PlanUpload({ planKey, hasPlan }: { planKey: string; hasPlan: boolean })
           else void open(file)
         }}
       />
-      <p className="text-[11px] text-ink-3">{t('PNG or JPEG image, or a saved project file')}</p>
+      <p className="text-[11px] text-ink-3">{t('PNG, JPEG or WebP image, or a saved project file')}</p>
       {waiting && <div data-replace-plan role="alert" className="grid gap-2 rounded-lg border border-warn/60 p-2 text-xs">
         <p>{t('Replace the current floor plan with {name}? Its image, scale and corrections will be removed. Save a project file first to keep them.', { name: waiting.name })}</p>
         <div className="grid grid-cols-2 gap-2">

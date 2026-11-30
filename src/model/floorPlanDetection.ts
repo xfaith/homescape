@@ -1,4 +1,4 @@
-import { absorbLeftovers, dropDoorsAlongWalls, interiorWindowsToDoors, type DetectedPixels } from './floorPlanCleanup'
+import { absorbLeftovers, closeLeaks, dropDoorsAlongWalls, interiorWindowsToDoors, trimOpenings, type DetectedPixels } from './floorPlanCleanup'
 import { analyzeBackground, darkOnLight } from './floorPlanPolarity'
 import type { ReferencePlan } from './referencePlan'
 import type { FloorMaterial } from './types'
@@ -1072,7 +1072,9 @@ if (options.suppressDetachedObjects) {
     width, height, metersPerPixel, manual, radius,
     barrier: expanded, structural: structuralWalls, windows: windowMask, doorways: doorwayMask, repairs: repairMask,
   }
+  closeLeaks(guesses, windowEvidence, isRoom)
   absorbLeftovers(guesses, isRoom)
+  trimOpenings(guesses)
   dropDoorsAlongWalls(guesses)
   interiorWindowsToDoors(guesses, isRoom)
 

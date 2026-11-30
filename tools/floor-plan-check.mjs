@@ -108,6 +108,27 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   const png = referencePlan.imageHeaderSize(await bytesOf('image/png')), jpeg = referencePlan.imageHeaderSize(await bytesOf('image/jpeg'))
   check(png?.width === 321 && png?.height === 123 && jpeg?.width === 321 && jpeg?.height === 123, 'PNG and JPEG pixel sizes are read from the file header')
   check(referencePlan.imageHeaderSize(new Uint8Array([1, 2, 3, 4])) === null, 'unknown files have no header size')
+  // WebP: lossy, lossless, and with a separate header for the whole image (built by hand, since browsers rarely write one)
+  const webpOf = async quality => new Uint8Array(await (await new Promise(resolve => headerCanvas.toBlob(resolve, 'image/webp', quality))).arrayBuffer())
+  const lossyContext = headerCanvas.getContext('2d')
+  lossyContext.fillStyle = '#fff'
+  lossyContext.fillRect(0, 0, 321, 123)
+  const lossy = await webpOf(.8), lossless = await webpOf(1)
+  const is321 = size => size?.width === 321 && size?.height === 123
+  check(is321(referencePlan.imageHeaderSize(lossy)) && is321(referencePlan.imageHeaderSize(lossless)), 'WebP pixel sizes are read from the file header')
+  /** A WebP with a VP8X chunk that claims a size, before the chunks of `image` */
+  const extended = (image, flags, w, h) => {
+    const chunk = [86, 80, 56, 88, 10, 0, 0, 0, flags, 0, 0, 0, ...[w - 1, h - 1].flatMap(n => [n & 255, (n >> 8) & 255, n >> 16])]
+    const start = [...image].findIndex((_, i) => i >= 12 && ['VP8 ', 'VP8L'].includes(String.fromCharCode(...image.slice(i, i + 4))))
+    return new Uint8Array([...image.slice(0, 12), ...chunk, ...image.slice(start)])
+  }
+  const hidden = referencePlan.imageHeaderSize(extended(lossless, 0, 10, 10)), claimed = referencePlan.imageHeaderSize(extended(lossy, 0, 16000, 9000))
+  check(is321(hidden) && claimed?.width === 16000 && claimed?.height === 9000, 'the larger of the two sizes in a WebP file counts')
+  const cut = Array.from({ length: 40 }, (_, n) => referencePlan.imageHeaderSize(lossy.slice(0, n)))
+  check(referencePlan.imageHeaderSize(extended(lossy, 2, 321, 123)) === null && cut.slice(0, 30).every(size => size === null), 'animated and cut off WebP files are refused')
+  const webpPlan = await referencePlan.decodeReference(new Blob([lossy], { type: 'image/webp' }))
+  const tooLarge = await referencePlan.decodeReference(new Blob([extended(lossy, 0, 16000, 9000)], { type: 'image/webp' })).then(() => '', error => error.message)
+  check(webpPlan.canvas.width === 321 && webpPlan.canvas.height === 123 && tooLarge.includes("too large"), 'WebP images open, and oversized ones are refused before they are decoded')
 
   // Outdoor names in several languages; ASCII word edges would miss accented words
   const spaces = [['Jardín', 'garden'], ['Bahçe', 'garden'], ['Back balcony', 'patio'], ['Terraza', 'patio'], ['Rasen', 'lawn'], ['Living room', 'indoor'], ['Gardener office', 'indoor']]
@@ -448,6 +469,37 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   const outlined = twoRooms('doorways', 80, 121, ({ fill }) => { for (const x of [148, 155]) { fill('doorways', x, 80, x, 121, 0); fill('structural', x, 80, x, 121) } })
   const panel = guessCase(({ fill }) => { fill('doorways', 30, 60, 32, 110); fill('windows', 268, 60, 270, 110) }, ['dropDoorsAlongWalls', 'interiorWindowsToDoors'])
   check(realDoor.has('doorways', 151, 100) && outlined.has('doorways', 151, 100) && !panel.has('doorways', 31, 80) && panel.has('barrier', 31, 80) && panel.has('windows', 269, 80), 'the edge of a panel along a wall is no door; real and outlined doors stay, and so do windows')
+
+  // A gap in the outer wall lets the whole room leak outside. `gap` opens the top wall between two columns.
+  const noEvidence = new Uint8Array(300 * 200)
+  const leak = (gap, evidence = noEvidence, more = () => {}) => guessCase(tools => {
+    for (const [from, to] of gap) tools.fill('structural', from, 20, to, 27, 0)
+    for (const [from, to] of gap) for (let y = 20; y <= 27; y++) for (let x = from; x <= to; x++) tools.pixels.barrier[y * 300 + x] = 0
+    more(tools)
+    cleanup.closeLeaks(tools.pixels, evidence, isPlanRoom)
+  }, [])
+  const drawnLines = new Uint8Array(300 * 200)
+  for (const y of [22, 25]) drawnLines.fill(1, y * 300 + 100, y * 300 + 150)
+  const frontDoor = leak([[100, 144]]), terraceDoor = leak([[100, 190]]), drawnWindow = leak([[100, 144]], drawnLines), wideOpen = leak([[60, 250]])
+  check([frontDoor, terraceDoor, drawnWindow].every(entry => Math.abs(entry.areaAt(150, 100) / inner - 1) < .01) && wideOpen.areaAt(150, 100) > inner * 1.5, 'a gap in line with the outer wall is closed when it keeps a room inside; a very wide one stays open')
+  check(frontDoor.has('doorways', 120, 23) && terraceDoor.has('windows', 150, 23) && drawnWindow.has('windows', 120, 23) && !drawnWindow.has('doorways', 120, 23), 'a closed gap is a door when it is as narrow as one and has no drawn lines, else a window')
+  const erased = leak([[100, 144]], noEvidence, ({ pixels }) => { for (let y = 20; y <= 27; y++) pixels.manual[y * 300 + 120] = 4 })
+  check(erased.areaAt(150, 100) > inner * 1.5, 'a gap that the user erased stays open')
+  // Posts of a porch: more gap than wall, so it is no room
+  const porch = guessCase(({ pixels }) => {
+    pixels.structural.fill(0); pixels.barrier.fill(0)
+    for (const [x0, x1] of [[40, 50], [100, 110], [160, 170]]) for (const y0 of [40, 120]) for (let y = y0; y < y0 + 8; y++) for (let x = x0; x <= x1; x++) pixels.structural[y * 300 + x] = pixels.barrier[y * 300 + x] = 1
+    for (const x0 of [40, 163]) for (let y = 40; y < 128; y++) for (let x = x0; x < x0 + 8; x++) pixels.structural[y * 300 + x] = pixels.barrier[y * 300 + x] = 1
+    cleanup.closeLeaks(pixels, noEvidence, isPlanRoom)
+  }, [])
+  check(!porch.has('windows', 75, 43) && !porch.has('doorways', 75, 43) && porch.areaAt(75, 80) > 15, 'space between posts is not closed')
+
+  // The soft edge of a wall taken for a window, joined to a real opening 0.84 m wide
+  const sliver = twoRooms('windows', 80, 121, ({ fill }) => fill('windows', 147, 35, 147, 121), ['trimOpenings', 'dropDoorsAlongWalls', 'interiorWindowsToDoors'])
+  const untrimmed = twoRooms('windows', 80, 121, ({ fill }) => fill('windows', 147, 35, 147, 121))
+  check(sliver.has('doorways', 151, 100) && !sliver.has('windows', 147, 50) && sliver.has('barrier', 147, 50) && untrimmed.has('windows', 151, 100), 'a thin edge along a wall is cut off an opening, so a door keeps its width')
+  const evenWindow = guessCase(({ fill }) => fill('windows', 268, 60, 270, 110), ['trimOpenings'])
+  check(evenWindow.has('windows', 269, 80), 'a window that is thin all along stays whole')
 
   // Ranking: a page frame goes around the plan, an open plan does not; rooms should have doors
   const ranked = (rooms, openings = []) => {
@@ -1092,6 +1144,16 @@ await phone.locator('[data-detect-result]').waitFor()
 report(question && !phoneErrors.length, `on a phone the results start with the question and can be chosen ${phoneErrors.join('; ')}`)
 
 // Automatic plan type, running detections and photos, in a browser where the background file can be slowed or blocked
+const webpOf = async (tab, png) => Buffer.from(await tab.evaluate(async data => {
+  const image = new Image()
+  image.src = `data:image/png;base64,${data}`
+  await image.decode()
+  const canvas = document.createElement('canvas')
+  canvas.width = image.width
+  canvas.height = image.height
+  canvas.getContext('2d').drawImage(image, 0, 0)
+  return canvas.toDataURL('image/webp', 1).split(',')[1]
+}, png.toString('base64')), 'base64')
 const samplePng = async (tab, style, layout = 0) => Buffer.from(await tab.evaluate(({ source, style, layout }) => new Function(`return ${source}`)()(style, layout).canvas.toDataURL('image/png').split(',')[1], { source: drawSample.toString(), style, layout }), 'base64')
 const goToLab = async name => { await lab.locator(`[data-reference-plan] [data-guide-step="${name}"]`).click(); await lab.locator(`[data-reference-plan] [data-guide-step="${name}"][aria-current="step"]`).waitFor() }
 const studio = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-GB' })
@@ -1110,7 +1172,7 @@ await lab.route(/floorPlanWorker\.ts\?.*worker_file/, async route => {
 await lab.goto(BASE)
 await lab.waitForSelector('body[data-ready="1"]')
 await lab.evaluate(() => { window.__homescape.setMode('edit'); window.__homescape.getState().layout.addLevel({}) })
-await lab.getByLabel('Upload reference image').setInputFiles({ name: 'blue.png', mimeType: 'image/png', buffer: await samplePng(lab, 'whiteOnBlue') })
+await lab.getByLabel('Upload reference image').setInputFiles({ name: 'blue.webp', mimeType: 'image/webp', buffer: await webpOf(lab, await samplePng(lab, 'whiteOnBlue')) })
 await lab.locator('[data-image-next]').click()
 await lab.locator('#reference-width').fill('15 m')
 await lab.locator('#reference-width').press('Enter')

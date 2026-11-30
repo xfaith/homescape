@@ -92,13 +92,43 @@ export const MAX_TEXTURE_SIZE = 2048
 const MAX_PIXELS = 40_000_000
 const MAX_SIDE = 16_384
 
-/** Pixel size from a PNG or JPEG header, read without decoding the image; null when it cannot be found. */
+/**
+ * Pixel size from a WebP header. The size of the whole image comes first in some files, and the decoder then reads the
+ * frame's own size: the larger one counts, so a small size cannot hide a huge frame. Animations are refused.
+ */
+function webpSize(bytes: Uint8Array, view: DataView): { width: number; height: number } | null {
+  const uint24 = (at: number) => bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16)
+  let width = 0, height = 0
+  for (let at = 12; at + 18 <= bytes.length;) {
+    const type = String.fromCharCode(...bytes.subarray(at, at + 4))
+    const data = at + 8
+    if (type === 'VP8X') {
+      if (bytes[data] & 2) return null
+      width = uint24(data + 4) + 1
+      height = uint24(data + 7) + 1
+    } else if (type === 'VP8 ') {
+      if (bytes[data + 3] !== 0x9d || bytes[data + 4] !== 0x01 || bytes[data + 5] !== 0x2a) return null
+      return { width: Math.max(width, view.getUint16(data + 6, true) & 0x3fff), height: Math.max(height, view.getUint16(data + 8, true) & 0x3fff) }
+    } else if (type === 'VP8L') {
+      if (bytes[data] !== 0x2f) return null
+      const size = view.getUint32(data + 1, true)
+      return { width: Math.max(width, (size & 0x3fff) + 1), height: Math.max(height, ((size >>> 14) & 0x3fff) + 1) }
+    }
+    // Chunks are padded to an even length
+    const length = view.getUint32(at + 4, true)
+    at = data + length + (length % 2)
+  }
+  return null
+}
+
+/** Pixel size from a PNG, JPEG or WebP header, read without decoding the image; null when it cannot be found. */
 export function imageHeaderSize(bytes: Uint8Array): { width: number; height: number } | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   // PNG: signature, then the IHDR chunk with width and height as big-endian 32-bit numbers
   if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
     return { width: view.getUint32(16), height: view.getUint32(20) }
   }
+  if (bytes.length >= 12 && view.getUint32(0) === 0x52494646 && view.getUint32(8) === 0x57454250) return webpSize(bytes, view)
   // JPEG: walk the segments to the first start-of-frame marker (SOF0-SOF15 except DHT, JPG and DAC)
   if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
     let at = 2
@@ -121,19 +151,19 @@ export function imageHeaderSize(bytes: Uint8Array): { width: number; height: num
 /** Decodes an image after checking its size from the header, at most MAX_TEXTURE_SIZE per side */
 export async function decodeReference(file: Blob): Promise<{ canvas: HTMLCanvasElement; aspect: number }> {
   const size = imageHeaderSize(new Uint8Array(await file.arrayBuffer()))
-  if (!size || !size.width || !size.height) throw new Error(t('This file is not a readable PNG or JPEG image.'))
+  if (!size || !size.width || !size.height) throw new Error(t('This file is not a readable PNG, JPEG or WebP image.'))
   if (size.width > MAX_SIDE || size.height > MAX_SIDE || size.width * size.height > MAX_PIXELS) {
     throw new Error(t('The image is too large ({width} × {height} pixels). Use an image under 40 megapixels.', { width: size.width, height: size.height }))
   }
   const bitmap = await createImageBitmap(file)
   try {
-    if (!bitmap.width || !bitmap.height) throw new Error(t('This file is not a readable PNG or JPEG image.'))
+    if (!bitmap.width || !bitmap.height) throw new Error(t('This file is not a readable PNG, JPEG or WebP image.'))
     const scale = Math.min(1, MAX_TEXTURE_SIZE / Math.max(bitmap.width, bitmap.height))
     const canvas = document.createElement('canvas')
     canvas.width = Math.max(1, Math.round(bitmap.width * scale))
     canvas.height = Math.max(1, Math.round(bitmap.height * scale))
     const context = canvas.getContext('2d')
-    if (!context) throw new Error(t('Unable to load reference image. Use PNG or JPEG under 10 MB.'))
+    if (!context) throw new Error(t('Unable to load reference image. Use PNG, JPEG or WebP under 10 MB.'))
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
     return { canvas, aspect: bitmap.width / bitmap.height }
   } finally {
@@ -152,10 +182,10 @@ export const useReferencePlan = create<ReferenceState>(
 
     load: async (key, file) => {
       if (
-        !['image/png', 'image/jpeg'].includes(file.type) ||
+        !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) ||
         file.size > MAX_FILE_SIZE
       ) {
-        throw new Error(t('Unable to load reference image. Use PNG or JPEG under 10 MB.'))
+        throw new Error(t('Unable to load reference image. Use PNG, JPEG or WebP under 10 MB.'))
       }
 
       const { canvas, aspect } = await decodeReference(file)
