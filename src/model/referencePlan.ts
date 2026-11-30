@@ -1,8 +1,8 @@
 import { create } from 'zustand'
 import { t } from '@/i18n'
 import { useFloorPlanEditor } from './floorPlanEditor'
-import { IDENTITY, type Affine } from './floorPlanAffine'
 import type { Point2 } from './floorPlanCoordinates'
+import { IDENTITY, type Corners, type Projection } from './floorPlanProjection'
 import { uid } from './ids'
 
 /** A line drawn on the image (normalized points) and its real length in metres; null until it is typed */
@@ -39,7 +39,7 @@ export interface ReferencePlan {
   /** The uploaded image, never changed */
   source: HTMLCanvasElement
   /** Maps normalized coordinates of `image` to those of `source` */
-  toSource: Affine
+  toSource: Projection
   /** Counts image changes: normalized coordinates of another revision mean another place */
   revision: number
   name: string
@@ -56,6 +56,8 @@ export interface ReferencePlan {
   /** Lines and image changes that are not applied yet: moving between steps keeps them */
   scaleDraft: ScaleMeasurement[] | null
   imageDraft: ImageAdjustment | null
+  /** Corners of the plan in a photo taken at an angle, while they are being placed */
+  cornerDraft: Corners | null
 
   /** Center position in world coordinates */
   x: number
@@ -172,6 +174,7 @@ export const useReferencePlan = create<ReferenceState>(
         open: true,
         scaleDraft: null,
         imageDraft: null,
+        cornerDraft: null,
         x: 0,
         z: 0,
         rotation: 0,

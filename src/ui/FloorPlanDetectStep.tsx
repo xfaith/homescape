@@ -1,20 +1,14 @@
 import type { ReactNode } from 'react'
+import { Sparkles } from 'lucide-react'
 import { msg, t, tn } from '@/i18n'
 import { DETECTION_PRESETS, type DetectionOptions, type DetectionPreset } from '@/model/floorPlanDetection'
 import type { FloorPlanEditorSession } from '@/model/floorPlanEditor'
 import { outdatedReasons, sameOptions, tuneFurniture, tuneGaps, tuneWalls, TUNING_STEPS, tuningOf, type OutdatedReason } from '@/model/floorPlanGuide'
 import type { OpeningCandidateCounts } from '@/model/floorPlanImport'
+import { imageBackground } from '@/model/floorPlanPolarity'
 import type { ReferencePlan } from '@/model/referencePlan'
 import { FloorPlanAdvanced } from './FloorPlanAdvanced'
-
-const PRESET_LABEL: Record<DetectionPreset, string> = {
-  detailed: msg('Detailed black and white'),
-  simple: msg('Simple architectural'),
-  colored: msg('Colored architectural'),
-  blueprint: msg('Architectural blueprint'),
-  hatched: msg('Hatched architectural blueprint'),
-  furnished: msg('Photorealistic furnished'),
-}
+import { PRESET_LABEL } from './floorPlanLabels'
 
 const OUTDATED: Record<OutdatedReason, string> = {
   image: msg('The image changed. Detect rooms again; your corrections will be used.'),
@@ -52,36 +46,70 @@ interface Props {
   counts: OpeningCandidateCounts | null
   busy: boolean
   error: string
+  /** Results to choose between, instead of the settings */
+  choices: ReactNode
   onChange: (patch: Partial<FloorPlanEditorSession>) => void
   onDetect: (fresh: boolean) => void
+  onCancel: () => void
   onReview: () => void
 }
 
-export function FloorPlanDetectStep({ plan, session, counts, busy, error, onChange, onDetect, onReview }: Props) {
-  const { preset, options, rooms, edits, excluded, skipped, lost, roomEdits } = session
+export function FloorPlanDetectStep({ plan, session, counts, busy, error, choices, onChange, onDetect, onCancel, onReview }: Props) {
+  const { preset, autoType, options, rooms, edits, excluded, skipped, lost, roomEdits } = session
   const tuning = tuningOf(preset, options)
   const outdated = outdatedReasons(plan, session)
   const corrected = edits.length > 0 || roomEdits || excluded.length > 0
   const setOptions = (next: DetectionOptions) => onChange({ options: next })
   const ready = Boolean(rooms?.length && session.wallMask)
+  const lightWalls = imageBackground(plan.image).dark
+  const { wallColor } = options
+  // The wall color describes the image, not the plan type: it stays when the type changes
+  const presetOptions = (value: DetectionPreset): DetectionOptions => ({ ...DETECTION_PRESETS[value], ...(wallColor && { wallColor }) })
+
+  // The question comes first and alone; the settings are back after the answer
+  if (choices) return <div data-step-panel="detect">{choices}</div>
 
   return (
     <div data-step-panel="detect" className="grid grid-cols-1 gap-3 text-xs">
       <fieldset className="grid grid-cols-1 gap-2">
         <legend className="mb-1 font-semibold text-ink-2">{t('Floor plan type')}</legend>
+        <button type="button" data-plan-auto aria-pressed={autoType} onClick={() => onChange({ autoType: true })}
+          className={`flex min-h-11 min-w-0 items-center gap-2 rounded-lg border px-2 py-1.5 text-left ${autoType ? 'border-brand bg-brand-50 text-brand' : 'border-line text-ink-2'}`}>
+          <Sparkles size={16} className="shrink-0" />
+          <span className="min-w-0"><span className="block font-semibold">{t('Automatic')}</span><span className="block text-[11px]">{t('Compares all types and lets you choose the best result')}</span></span>
+        </button>
         {/* Only changes the settings: the current result stays until a new detection succeeds */}
         <div className="grid grid-cols-3 gap-1.5">
           {(Object.keys(PRESET_LABEL) as DetectionPreset[]).map(value => (
-            <button key={value} type="button" data-plan-type={value} aria-pressed={preset === value} onClick={() => onChange({ preset: value, options: { ...DETECTION_PRESETS[value] } })}
-              className={`grid min-w-0 content-start gap-1 rounded-lg border p-1.5 text-center text-[11px] leading-tight ${preset === value ? 'border-brand bg-brand-50 font-semibold text-brand' : 'border-line text-ink-2'}`}>
+            <button key={value} type="button" data-plan-type={value} aria-pressed={!autoType && preset === value} onClick={() => onChange({ autoType: false, preset: value, options: presetOptions(value) })}
+              className={`grid min-w-0 content-start gap-1 rounded-lg border p-1.5 text-center text-[11px] leading-tight ${!autoType && preset === value ? 'border-brand bg-brand-50 font-semibold text-brand' : 'border-line text-ink-2'}`}>
               <PlanTypeIcon type={value} />
               <span className="break-words">{t(PRESET_LABEL[value])}</span>
             </button>
           ))}
         </div>
       </fieldset>
-      {(preset === 'furnished' || preset === 'hatched') && <p className="text-warn">{t('This floor plan type may require manual corrections.')}</p>}
+      {!autoType && (preset === 'furnished' || preset === 'hatched') && <p className="text-warn">{t('This floor plan type may require manual corrections.')}</p>}
 
+      <div className="grid gap-1">
+        <span className="font-semibold text-ink-2">{t('Wall color')}</span>
+        <div role="group" aria-label={t('Wall color')} className="flex gap-1 rounded-lg border border-line bg-surface p-1">
+          {([undefined, 'dark', 'light'] as const).map(value => (
+            <button key={value ?? 'auto'} type="button" data-wall-color={value ?? 'auto'} aria-pressed={wallColor === value}
+              onClick={() => {
+                const { wallColor: _previous, ...rest } = options
+                setOptions(value ? { ...rest, wallColor: value } : rest)
+              }}
+              className={`min-h-9 min-w-0 flex-1 truncate rounded px-1 ${wallColor === value ? 'bg-brand text-white' : 'text-ink-2'}`}>
+              {value === 'dark' ? t('Dark walls') : value === 'light' ? t('Light walls') : t('Automatic')}
+            </button>
+          ))}
+        </div>
+        {!wallColor && <span data-wall-color-found={lightWalls ? 'light' : 'dark'} className="text-[11px] text-ink-3">{lightWalls ? t('Found: light walls on a dark background') : t('Found: dark walls on a light background')}</span>}
+      </div>
+
+      {/* These are steps around a plan type, so there is nothing to adjust before one is chosen */}
+      {!autoType && <>
       <StepSlider id="walls" label={t('Walls')} less={t('Too many walls found')} more={t('Walls are missing')} value={tuning.walls} onChange={step => setOptions(tuneWalls(preset, options, step))} />
       <StepSlider id="gaps" label={t('Gaps in walls')} less={t('Separate rooms are closed off wrongly')} more={t('Rooms run into each other')} value={tuning.gaps} onChange={step => setOptions(tuneGaps(preset, options, step))} />
       <label className="flex items-center gap-2">
@@ -93,15 +121,17 @@ export function FloorPlanDetectStep({ plan, session, counts, busy, error, onChan
         <summary className="cursor-pointer font-semibold">{t('Advanced detection settings')}</summary>
         <div className="mt-3 grid grid-cols-1 gap-3">
           <FloorPlanAdvanced preset={preset} options={options} onChange={change => setOptions(change(options))} />
-          <button type="button" disabled={sameOptions(options, DETECTION_PRESETS[preset])} onClick={() => setOptions({ ...DETECTION_PRESETS[preset] })} className="min-h-9 rounded-lg border border-line px-2 disabled:opacity-40">{t('Reset preset settings')}</button>
+          <button type="button" disabled={sameOptions(options, presetOptions(preset))} onClick={() => setOptions(presetOptions(preset))} className="min-h-9 rounded-lg border border-line px-2 disabled:opacity-40">{t('Reset preset settings')}</button>
         </div>
       </details>
+      </>}
 
       {outdated.map(reason => <p key={reason} data-outdated={reason} role="status" className="rounded-lg border border-warn/60 p-2 text-ink-2">{t(OUTDATED[reason])}</p>)}
       <button type="button" data-detect disabled={busy} onClick={() => onDetect(false)}
         className={`min-h-10 w-full rounded-lg px-3 text-sm font-semibold disabled:opacity-60 ${ready && !outdated.length ? 'border border-line' : 'bg-brand text-white'}`}>
-        {busy ? t('Detecting rooms…') : t('Detect rooms')}
+        {busy ? t('Detecting rooms…') : autoType ? t('Compare plan types') : t('Detect rooms')}
       </button>
+      {busy && <button type="button" data-detect-cancel onClick={onCancel} className="min-h-9 rounded-lg border border-line px-2">{t('Cancel')}</button>}
       {error && <p role="alert" data-detect-error className="text-miss">{error}</p>}
       {corrected && <>
         <p className="text-ink-3">{t('Painted corrections, room names, types, merges and exclusions are kept when you detect again. Undo brings back the previous result.')}</p>

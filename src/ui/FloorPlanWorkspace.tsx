@@ -43,6 +43,8 @@ interface Props {
   showWalls: boolean
   canUndo: boolean
   busy?: boolean
+  /** Shows a result that was not chosen yet: it can be looked at, not edited */
+  readOnly?: boolean
   /** Part of the plan to show and mark; a new object shows it again */
   focus: { area: PlanArea } | null
   /** Actions of the selected room, shown next to it */
@@ -54,12 +56,13 @@ interface Props {
   onSelectRoom: (id: number) => void
   onBoundary: (edit: BoundaryEdit) => void
   onUndo: () => void
+  onCancel: () => void
   onReturn: () => void
 }
 
 const ACTIONS_WIDTH = 256
 
-export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom, tool, thicknessM, snap, showWalls, canUndo, busy = false, focus, actions, onTool, onThicknessM, onSnap, onShowWalls, onSelectRoom, onBoundary, onUndo, onReturn }: Props) {
+export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom, tool, thicknessM, snap, showWalls, canUndo, busy = false, readOnly = false, focus, actions, onTool, onThicknessM, onSnap, onShowWalls, onSelectRoom, onBoundary, onUndo, onCancel, onReturn }: Props) {
   const units = useUnits()
   // Rendered into the body, outside the app element that carries the theme
   const night = useNight()
@@ -92,12 +95,12 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
       const mod = event.ctrlKey || event.metaKey
       if (mod && event.key.toLowerCase() === 'z') {
         event.preventDefault()
-        if (!event.shiftKey) onUndo()
+        if (!event.shiftKey && !readOnly) onUndo()
       } else if (event.key === 'Escape') {
         // Esc first drops a stroke in progress, then leaves the workspace
         if (stroke.current) cancelStroke()
         else onReturn()
-      } else if (!mod && !event.altKey && rooms !== null) {
+      } else if (!mod && !event.altKey && rooms !== null && !readOnly) {
         const next = TOOLS.find(value => TOOL_KEY[value] === event.key.toLowerCase())
         if (next) {
           setPanMode(false)
@@ -107,7 +110,7 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
     }
     window.addEventListener('keydown', down)
     return () => window.removeEventListener('keydown', down)
-  }, [onReturn, onUndo, onTool, cancelStroke, rooms, setPanMode])
+  }, [onReturn, onUndo, onTool, cancelStroke, rooms, readOnly, setPanMode])
 
   // The SVG is stretched to the board with preserveAspectRatio="none", so
   // its rendered bounds are the authoritative image coordinate frame.
@@ -130,7 +133,7 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
     top: Math.max(120, Math.min(size.height - 330, transform.y + room.labelY * boardHeight * transform.scale + 28)),
   } : null
 
-  const drawing = rooms !== null && tool !== 'select' && !panMode
+  const drawing = rooms !== null && !readOnly && tool !== 'select' && !panMode
 
   return (
     <section data-night={night} className="pointer-events-auto fixed inset-0 z-[25] bg-ground/98 text-ink lg:right-(--panel)" aria-label={t('2D floor plan workspace')} aria-busy={busy}>
@@ -138,7 +141,7 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
         <strong className="mr-2 px-2 text-sm">{t('2D floor plan editor')}</strong>
         {TOOLS.map(value => (
           <button key={value} type="button" aria-pressed={!panMode && tool === value} title={`${t(TOOL_LABEL[value])} (${TOOL_KEY[value].toUpperCase()})`} aria-label={t(TOOL_LABEL[value])}
-            disabled={rooms === null && value !== 'select'}
+            disabled={(rooms === null || readOnly) && value !== 'select'}
             onClick={() => { setPanMode(false); onTool(value) }} className={`rounded-lg border px-2.5 py-2 text-xs disabled:opacity-40 ${!panMode && tool === value ? 'border-brand bg-brand-50 text-brand' : 'border-line bg-surface'}`}>
             {value === 'select' ? <MousePointer2 size={15} /> : value === 'virtual' ? <SquareDashed size={15} /> : value === 'erase' ? <Eraser size={15} /> : <span className="flex items-center gap-1.5 font-semibold"><i aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{ background: colors[value] }} />{t(TOOL_LABEL[value])}</span>}
           </button>
@@ -159,7 +162,7 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
         <button type="button" title={t('Fit to view')} aria-label={t('Fit to view')} onClick={fit} className="rounded-lg border border-line bg-surface p-2"><Focus size={15} /></button>
         <button type="button" title={t('Zoom in')} aria-label={t('Zoom in')} onClick={() => zoomCenter(1.25)} className="rounded-lg border border-line bg-surface p-2"><ZoomIn size={15} /></button>
         <button type="button" title={t('Zoom out')} aria-label={t('Zoom out')} onClick={() => zoomCenter(1 / 1.25)} className="rounded-lg border border-line bg-surface p-2"><ZoomOut size={15} /></button>
-        <button type="button" title={t('Undo')} aria-label={t('Undo')} disabled={!canUndo || busy} onClick={onUndo} className="rounded-lg border border-line bg-surface p-2 disabled:opacity-40"><RotateCcw size={15} /></button>
+        <button type="button" title={t('Undo')} aria-label={t('Undo')} disabled={!canUndo || busy || readOnly} onClick={onUndo} className="rounded-lg border border-line bg-surface p-2 disabled:opacity-40"><RotateCcw size={15} /></button>
         <button type="button" aria-pressed={showImage} title={t('Show reference image')} aria-label={t('Show reference image')} onClick={() => setShowImage(value => !value)} className="rounded-lg border border-line bg-surface p-2">{showImage ? <Eye size={15} /> : <EyeOff size={15} />}</button>
         <button type="button" aria-pressed={showWalls} onClick={() => onShowWalls(!showWalls)} className={`rounded-lg border px-2 py-2 text-xs ${showWalls ? 'border-brand bg-brand-50 text-brand' : 'border-line bg-surface'}`}>{t('Walls')}</button>
         <button type="button" aria-pressed={showRooms} onClick={() => setShowRooms(value => !value)} className={`rounded-lg border px-2 py-2 text-xs ${showRooms ? 'border-brand bg-brand-50 text-brand' : 'border-line bg-surface'}`}>{t('Rooms')}</button>
@@ -184,7 +187,7 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
         <div className="absolute overflow-hidden bg-white shadow-2xl" style={boardStyle}>
           {showImage && <img src={image} alt={t('Reference floor plan')} draggable={false} className="absolute inset-0 h-full w-full select-none" />}
           {showWalls && wallMask && <img src={wallMask} alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute inset-0 h-full w-full select-none" />}
-          <svg data-floor-plan-overlay className={`absolute inset-0 h-full w-full ${rooms === null || panMode || busy ? 'pointer-events-none' : tool === 'select' ? 'cursor-pointer' : 'cursor-crosshair'}`} viewBox={`0 0 1000 ${boardHeight}`} preserveAspectRatio="none"
+          <svg data-floor-plan-overlay className={`absolute inset-0 h-full w-full ${rooms === null || panMode || busy || readOnly ? 'pointer-events-none' : tool === 'select' ? 'cursor-pointer' : 'cursor-crosshair'}`} viewBox={`0 0 1000 ${boardHeight}`} preserveAspectRatio="none"
             onPointerDown={event => {
               if (!drawing || busy || event.button !== 0 || pinch.current) return
               event.stopPropagation()
@@ -221,7 +224,10 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
             {draft && <line pointerEvents="none" x1={draft.from.x * 1000} y1={draft.from.y * boardHeight} x2={draft.to.x * 1000} y2={draft.to.y * boardHeight} stroke={colors[draft.tool]} strokeWidth={Math.max(2, draft.thicknessM / positive(plan.width) * 1000)} strokeLinecap="round" strokeOpacity={0.85} strokeDasharray={draft.tool === 'erase' ? '8 4' : undefined} />}
           </svg>
         </div>
-        {busy && <p role="status" className="pointer-events-none absolute left-1/2 top-20 -translate-x-1/2 rounded-full bg-card/95 px-4 py-2 text-xs font-semibold text-ink shadow">{t('Detecting rooms…')}</p>}
+        {busy && <div role="status" className="absolute left-1/2 top-24 flex -translate-x-1/2 items-center gap-3 rounded-full bg-card/95 py-1 pl-4 pr-1 text-xs font-semibold text-ink shadow">
+          {t('Detecting rooms…')}
+          <button type="button" data-workspace-cancel onClick={onCancel} className="min-h-9 rounded-full border border-line px-3">{t('Cancel')}</button>
+        </div>}
         {rooms === null && !busy && <p className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-xl bg-card/95 px-4 py-3 text-sm text-ink-2 shadow">{t('Run Detect rooms in the side panel to start correcting walls, doors and windows.')}</p>}
         {tool === 'outdoor' && <p className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 rounded-full bg-lime-100/95 px-4 py-2 text-xs text-lime-950 shadow">{t('Trace a closed outdoor boundary. The enclosed region defaults to a roofless patio; select it to change it to garden or lawn.')}</p>}
         <p className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-card/90 px-4 py-2 text-xs text-ink-2 shadow">{t('Wheel or pinch to zoom · drag with the hand tool, middle button or Space to pan')}</p>

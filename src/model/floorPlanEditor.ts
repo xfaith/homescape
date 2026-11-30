@@ -28,6 +28,8 @@ export interface CorrectionSnapshot {
 /** Corrections of one reference image: the current result (as in an undo step), the tools and the import settings */
 export interface FloorPlanEditorSession extends Omit<CorrectionSnapshot, 'rooms'> {
   preset: DetectionPreset
+  /** Compare all plan types at the next detection and let the user choose between the results */
+  autoType: boolean
   options: DetectionOptions
   rooms: DetectedRoom[] | null
   showWalls: boolean
@@ -58,6 +60,7 @@ interface FloorPlanEditorState {
 
 export const createFloorPlanEditorSession = (): FloorPlanEditorSession => ({
   preset: 'detailed',
+  autoType: true,
   options: { ...DETECTION_PRESETS.detailed },
   rooms: null,
   excluded: [],

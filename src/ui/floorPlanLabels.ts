@@ -1,6 +1,15 @@
 import { msg, t } from '@/i18n'
-import { inferredSpaceType, type DetectedRoom, type DetectedSpaceType } from '@/model/floorPlanDetection'
+import { inferredSpaceType, type DetectedRoom, type DetectedSpaceType, type DetectionPreset } from '@/model/floorPlanDetection'
 import type { FloorPlanImport, OpeningDiagnosticReason } from '@/model/floorPlanImport'
+
+export const PRESET_LABEL: Record<DetectionPreset, string> = {
+  detailed: msg('Detailed black and white'),
+  simple: msg('Simple architectural'),
+  colored: msg('Colored architectural'),
+  blueprint: msg('Architectural blueprint'),
+  hatched: msg('Hatched architectural blueprint'),
+  furnished: msg('Photorealistic furnished'),
+}
 
 export const SPACE_LABEL: Record<DetectedSpaceType, string> = {
   indoor: msg('Room'),

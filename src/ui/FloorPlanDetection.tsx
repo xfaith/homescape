@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { t } from '@/i18n'
-import { detectFloorPlan, inferredSpaceType, mergeDetectedRooms, type BoundaryEdit, type DetectedRoom } from '@/model/floorPlanDetection'
+import { rankDetections } from '@/model/floorPlanAuto'
+import { DETECTION_PRESETS, finishDetection, inferredSpaceType, mergeDetectedRooms, type BoundaryEdit, type DetectedRoom, type DetectionOptions, type DetectionPreset, type DetectionResult } from '@/model/floorPlanDetection'
+import { detectRooms, isAbort } from '@/model/floorPlanDetector'
 import { createFloorPlanEditorSession, useFloorPlanEditor, type FloorPlanEditorSession } from '@/model/floorPlanEditor'
 import { remembered, reviewTasks, undone, withDetection, type PlanArea, type ReviewTask } from '@/model/floorPlanGuide'
 import { buildFloorPlanImport, countOpeningCandidates, readOpeningMask, type FloorPlanImport, type OpeningCandidateCounts } from '@/model/floorPlanImport'
@@ -16,8 +18,17 @@ import { FloorPlanReviewStep } from './FloorPlanReviewStep'
 import { RoomActions, type RoomChanges } from './FloorPlanRoomActions'
 import { FloorPlanWorkspace } from './FloorPlanWorkspace'
 import { GeneratedFloorPlanPreview } from './GeneratedFloorPlanPreview'
+import { PlanTypeChoices } from './PlanTypeChoices'
 
 const NEW_SESSION = createFloorPlanEditorSession()
+
+/** Results of the automatic plan type, with everything they were made from */
+interface Choices {
+  results: { preset: DetectionPreset; options: DetectionOptions; result: DetectionResult }[]
+  edits: BoundaryEdit[]
+  fresh: boolean
+  plan: ReferencePlan
+}
 
 interface Props {
   sessionKey: string
@@ -46,19 +57,23 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
   const [importError, setImportError] = useState('')
   const [importBusy, setImportBusy] = useState(false)
   const importRevision = useRef(0)
-  const mounted = useRef(true)
+  const running = useRef<AbortController | null>(null)
+  const [choices, setChoices] = useState<Choices | null>(null)
+  const [shownIndex, setShownIndex] = useState(0)
 
   const surface = plan.open && (plan.step === 'detect' || plan.step === 'review')
   const chosen = rooms?.find(room => room.id === selectedRoom) ?? null
   // Counts belong to the exact mask they were read from; a slower earlier read never replaces them
   const counts = candidates?.mask === wallMask ? candidates.counts : null
+  // Choices are only offered for the image, scale and painted corrections they were made from
+  const shownChoices = choices && !detecting && session.autoType && choices.plan.revision === plan.revision && choices.plan.width === plan.width && choices.plan.aspect === plan.aspect
+    && choices.results[0].options.wallColor === session.options.wallColor && (choices.fresh || choices.edits === session.edits) ? choices : null
+  const candidate = plan.step === 'detect' ? shownChoices?.results[shownIndex]?.result : undefined
   const selectedDoor = preview?.items.find(item => item.id === selectedItemId && item.kind === 'door') ?? null
   const issues = preview ? validateFloorPlanImport(preview) : []
 
-  useEffect(() => {
-    mounted.current = true
-    return () => { mounted.current = false }
-  }, [])
+  // Leaving the floor stops the background work
+  useEffect(() => () => running.current?.abort(), [])
 
   // Only a surface that is really on screen hides the 3D toolbars and blocks 3D shortcuts (App.tsx). Switching floor or
   // home unmounts this panel, which releases it even though the plan remembers that its surface was open.
@@ -91,33 +106,77 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
   // ---- Detection
 
   /**
-   * Detects with the current settings and carries the room edits over, as one undo step. Nothing is replaced until it
-   * worked. `fresh` starts over without the corrections; `edits` are the painted corrections to use.
+   * Runs detections in the background. Null when the result must not be used: it was cancelled, or the image or scale
+   * changed meanwhile, so its rooms and sizes belong to something else.
    */
-  async function detect({ edits, fresh = false, settings = current().options, keepIfEmpty = true }: { edits: BoundaryEdit[]; fresh?: boolean; settings?: FloorPlanEditorSession['options']; keepIfEmpty?: boolean }) {
-    if (detecting) return
+  async function run(settings: DetectionOptions[], edits: BoundaryEdit[], measure = false) {
+    if (running.current) return null
+    const job = new AbortController()
+    running.current = job
     setDetecting(true); setDetectError('')
+    const { id, revision, width, aspect } = plan
     try {
-      // Detection runs on the main thread: let the browser paint the busy state first
-      await new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)))
+      const jobs = await detectRooms(plan, settings, edits, job.signal, measure)
       const now = useReferencePlan.getState().plans[sessionKey]
-      // Another image, crop or floor meanwhile: these edits belong to a different picture
-      if (!mounted.current || now?.id !== plan.id || now.revision !== plan.revision) return
-      const result = detectFloorPlan(now, settings, edits)
-      const before = current()
-      if (keepIfEmpty && !result.rooms.length && before.rooms?.length) {
-        setDetectError(t('No rooms were found with these settings, so your previous result was kept. Change the settings and try again.'))
-        return
+      if (job.signal.aborted || now?.id !== id) return null
+      if (now.revision !== revision || now.width !== width || now.aspect !== aspect) {
+        setDetectError(t('The image or scale changed while rooms were being detected. Detect them again.'))
+        return null
       }
-      const used = { edits, options: { ...settings }, scale: { width: now.width, aspect: now.aspect } }
-      save(fresh ? { ...withDetection({ ...before, rooms: null, excluded: [] }, result, used), history: remembered(before), roomEdits: false } : withDetection(before, result, used))
-      setMerging(null)
+      return jobs
     } catch (error) {
-      setDetectError(t('Room detection failed: {reason}', { reason: error instanceof Error ? error.message : String(error) }))
+      if (!isAbort(error)) setDetectError(t('Room detection failed: {reason}', { reason: error instanceof Error ? error.message : String(error) }))
+      return null
     } finally {
+      running.current = null
       setDetecting(false)
     }
   }
+
+  /** Takes a result over as one undo step, with the room edits made until now; nothing was replaced before */
+  function accept(result: DetectionResult, { edits, fresh, options, more = {} }: { edits: BoundaryEdit[]; fresh: boolean; options: DetectionOptions; more?: Partial<FloorPlanEditorSession> }) {
+    const before = current()
+    const used = { edits, options: { ...options }, scale: { width: plan.width, aspect: plan.aspect } }
+    save({ ...(fresh ? { ...withDetection({ ...before, rooms: null, excluded: [] }, result, used), history: remembered(before), roomEdits: false } : withDetection(before, result, used)), ...more })
+    setMerging(null)
+    setChoices(null)
+  }
+
+  const nothingFound = () => setDetectError(current().rooms?.length
+    ? t('No rooms were found with these settings, so your previous result was kept. Change the settings and try again.')
+    : t('No enclosed rooms detected. Adjust detection settings and try again.'))
+
+  /** Detects with one plan type. `fresh` starts over without the corrections. */
+  async function detect({ edits, fresh = false, settings = current().options, keepIfEmpty = true }: { edits: BoundaryEdit[]; fresh?: boolean; settings?: DetectionOptions; keepIfEmpty?: boolean }) {
+    const jobs = await run([settings], edits)
+    if (!jobs) return
+    const { result } = jobs[0]
+    if (keepIfEmpty && !result.rooms.length && current().rooms?.length) nothingFound()
+    else accept(finishDetection(result), { edits, fresh, options: settings })
+  }
+
+  /** Tries every plan type and lets the user choose between the results that differ */
+  async function compareTypes({ edits, fresh }: { edits: BoundaryEdit[]; fresh: boolean }) {
+    setChoices(null)
+    const { wallColor } = current().options
+    const presets = Object.keys(DETECTION_PRESETS) as DetectionPreset[]
+    const settings = presets.map(preset => ({ ...DETECTION_PRESETS[preset], ...(wallColor && { wallColor }) }))
+    const jobs = await run(settings, edits, true)
+    if (!jobs) return
+    const ranked = rankDetections(jobs.flatMap(({ result, measures }, index) => measures ? [{ preset: presets[index], result, measures }] : []))
+    if (!ranked.length) return nothingFound()
+    const results = ranked.map(({ preset, result }) => ({ preset, options: settings[presets.indexOf(preset)], result: finishDetection(result) }))
+    setShownIndex(0)
+    setChoices({ results, edits, fresh, plan })
+  }
+
+  function choose(index: number) {
+    const chosen = shownChoices?.results[index]
+    if (!shownChoices || !chosen) return
+    accept(chosen.result, { ...shownChoices, options: chosen.options, more: { preset: chosen.preset, options: { ...chosen.options }, autoType: false } })
+  }
+
+  const cancel = () => running.current?.abort()
 
   function applyBoundary(edit: BoundaryEdit) {
     const { activeOptions, edits, options } = current()
@@ -127,7 +186,7 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
 
   function undo() {
     const patch = undone(current())
-    if (!patch || detecting) return
+    if (!patch || running.current) return
     save(patch)
     setMerging(null)
   }
@@ -244,17 +303,18 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
       {surface && !(previewOpen && preview) && createPortal(<FloorPlanWorkspace
         plan={plan}
         image={image}
-        wallMask={wallMask}
-        rooms={rooms}
-        selectedRoom={selectedRoom}
+        wallMask={candidate?.wallMask ?? wallMask}
+        rooms={candidate?.rooms ?? rooms}
+        readOnly={Boolean(candidate)}
+        selectedRoom={candidate ? null : selectedRoom}
         tool={session.tool}
         thicknessM={session.thicknessM}
         snap={session.snap}
-        showWalls={session.showWalls}
+        showWalls={session.showWalls || Boolean(candidate)}
         canUndo={session.history.length > 0}
         busy={detecting}
         focus={focus}
-        actions={actions}
+        actions={candidate ? null : actions}
         onTool={tool => save({ tool, ...(tool === 'select' ? {} : { showWalls: true }) })}
         onThicknessM={thicknessM => save({ thicknessM })}
         onSnap={snap => save({ snap })}
@@ -262,6 +322,7 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
         onSelectRoom={selectRoom}
         onBoundary={applyBoundary}
         onUndo={undo}
+        onCancel={cancel}
         onReturn={() => useReferencePlan.getState().update(sessionKey, { open: false })}
       />, document.body)}
       {surface && previewOpen && preview && createPortal(
@@ -274,11 +335,22 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
         counts={counts}
         busy={detecting}
         error={detectError}
+        choices={shownChoices && <PlanTypeChoices
+          choices={shownChoices.results.map(({ preset, result }) => ({ preset, rooms: result.rooms, wallMask: result.wallMask }))}
+          image={image}
+          aspect={plan.aspect}
+          shown={shownIndex}
+          onShow={setShownIndex}
+          onChoose={choose}
+          onClose={() => { setChoices(null); save({ autoType: false }) }}
+        />}
         onChange={save}
         onDetect={fresh => {
           openStep(sessionKey, 'detect')
-          void detect({ edits: fresh ? [] : current().edits, fresh })
+          const edits = fresh ? [] : current().edits
+          void (current().autoType ? compareTypes({ edits, fresh }) : detect({ edits, fresh }))
         }}
+        onCancel={cancel}
         onReview={() => openStep(sessionKey, 'review')}
       />}
       {plan.step === 'review' && <FloorPlanReviewStep

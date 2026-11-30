@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react'
-import { Focus, Hand, RotateCcw, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Camera, Crop, Focus, Hand, RotateCcw, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { formatNumber, msg, t } from '@/i18n'
 import { useFloorPlanEditor } from '@/model/floorPlanEditor'
-import { applyImageAdjustment, canResetImage, isAdjusted, MAX_STRAIGHTEN, MIN_CROP, NO_ADJUSTMENT, resetImage, turnCrop, turnedFrame } from '@/model/floorPlanImage'
+import { applyImageAdjustment, canResetImage, isAdjusted, MAX_STRAIGHTEN, MIN_CROP, NO_ADJUSTMENT, resetImage, START_CORNERS, straightenPhoto, turnCrop, turnedFrame, validCorners } from '@/model/floorPlanImage'
 import { useReferencePlan, type ImageAdjustment, type ReferencePlan } from '@/model/referencePlan'
 import { useNight } from '@/scene/useNight'
 import { FloorCheck, GuideSteps } from './FloorPlanGuide'
+import { PhotoCorners } from './PhotoCorners'
 import { openStep } from './useFloorPlanGuide'
 import { BOARD_WIDTH, isField, normalizedPoint, useFloorPlanViewport } from './useFloorPlanViewport'
 
@@ -47,6 +48,8 @@ export function ReferenceImageEditor({ planKey, plan, image }: Props) {
   // Kept with the plan, so looking at another step does not lose it
   const adjustment = plan.imageDraft ?? NO_ADJUSTMENT
   const { turns, angle, crop } = adjustment
+  const corners = plan.cornerDraft
+  const adjusted = isAdjusted(adjustment)
   const change = (patch: Partial<ImageAdjustment>) => {
     setFailed(false)
     useReferencePlan.getState().update(planKey, { imageDraft: { ...adjustment, ...patch } })
@@ -55,9 +58,10 @@ export function ReferenceImageEditor({ planKey, plan, image }: Props) {
   const [drag, setDrag] = useState<Handle | null>(null)
   const overlay = useRef<SVGSVGElement>(null)
   const frame = turnedFrame(plan.aspect, adjustment)
-  const { viewport, transform, boardHeight, boardStyle, handlers, panMode, setPanMode, panning, pinch, fit, zoomCenter } = useFloorPlanViewport({
-    aspect: frame.w / frame.h, image: plan.image, dragPan: 'all', onPinch: () => setDrag(null),
+  const view = useFloorPlanViewport({
+    aspect: corners ? plan.aspect : frame.w / frame.h, image: plan.image, dragPan: 'all', onPinch: () => setDrag(null),
   })
+  const { viewport, transform, boardHeight, boardStyle, handlers, panMode, setPanMode, panning, pinch, fit, zoomCenter } = view
   const px = 1 / transform.scale
   const close = () => useReferencePlan.getState().update(planKey, { open: false })
 
@@ -94,6 +98,12 @@ export function ReferenceImageEditor({ planKey, plan, image }: Props) {
     const edge = { x: handle.x < 0 ? crop.x : crop.x + crop.w, y: handle.y < 0 ? crop.y : crop.y + crop.h }
     change({ crop: resized(crop, handle, { x: edge.x + direction[0] * step, y: edge.y + direction[1] * step }) })
   }
+  const setCorners = (cornerDraft: typeof corners) => {
+    setFailed(false)
+    useReferencePlan.getState().update(planKey, { cornerDraft })
+  }
+  // Stays in this step: the result should be looked at, and often cropped
+  const straighten = () => { if (corners) setFailed(!straightenPhoto(planKey, corners)) }
   const next = () => {
     if (applyImageAdjustment(planKey, adjustment)) openStep(planKey, 'scale')
     else setFailed(true)
@@ -116,7 +126,7 @@ export function ReferenceImageEditor({ planKey, plan, image }: Props) {
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <div ref={viewport} {...handlers} onContextMenu={event => event.preventDefault()}
           className={`relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden ${panning ? 'cursor-grabbing' : 'cursor-grab'}`}>
-          <div className="absolute overflow-visible bg-white shadow-2xl" style={boardStyle}>
+          {corners ? <PhotoCorners planKey={planKey} plan={plan} image={image} view={view} /> : <div className="absolute overflow-visible bg-white shadow-2xl" style={boardStyle}>
             <div className="absolute inset-0 overflow-hidden">
               <img src={image} alt={t('Reference floor plan')} draggable={false} className="absolute left-1/2 top-1/2 max-w-none select-none"
                 style={{ width: imageWidth, height: imageWidth / plan.aspect, transform: `translate(-50%, -50%) rotate(${turns * 90 + angle}deg)` }} />
@@ -142,13 +152,25 @@ export function ReferenceImageEditor({ planKey, plan, image }: Props) {
                 </g>
               })}
             </svg>
-          </div>
+          </div>}
         </div>
         <aside className="flex h-[48%] shrink-0 flex-col border-t border-line bg-card lg:h-auto lg:w-80 lg:border-l lg:border-t-0">
           <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto p-3 text-xs">
             <div className="lg:hidden"><GuideSteps planKey={planKey} /></div>
             <FloorCheck planKey={planKey} />
-            <p className="text-ink-2">{t('Crop to the plan, turn it upright and straighten it, so walls are horizontal and vertical. Keep one labeled dimension in view for the next step.')}</p>
+            <div role="group" aria-label={t('Kind of image')} className="grid grid-cols-2 gap-1 rounded-lg border border-line bg-surface p-1">
+              <button type="button" data-image-mode="crop" aria-pressed={!corners} onClick={() => setCorners(null)} className={`flex min-h-10 items-center justify-center gap-1.5 rounded px-1 ${corners ? 'text-ink-2' : 'bg-brand text-white'}`}><Crop size={14} className="shrink-0" />{t('Scan or drawing')}</button>
+              <button type="button" data-image-mode="corners" aria-pressed={Boolean(corners)} disabled={adjusted} onClick={() => setCorners(corners ?? START_CORNERS)} className={`flex min-h-10 items-center justify-center gap-1.5 rounded px-1 disabled:opacity-40 ${corners ? 'bg-brand text-white' : 'text-ink-2'}`}><Camera size={14} className="shrink-0" />{t('Angled photo')}</button>
+            </div>
+            {adjusted && !corners && <p className="text-ink-3">{t('To straighten a photo, apply or discard the changes below first.')}</p>}
+            {corners && <>
+              <p className="text-ink-2">{t('Drag the four points to the outer corners of the plan, or of the sheet it is drawn on. Use corners that form a rectangle on paper.')}</p>
+              <p className="text-ink-3">{t('Proportions are estimated from the photo. In the next step, measure one horizontal and one vertical length to correct them. A curled or folded sheet stays distorted.')}</p>
+              {!validCorners(corners) && <p role="alert" data-corners-invalid className="text-miss">{t('The points must form a four-sided shape without crossing lines, in the order shown.')}</p>}
+              {plan.scaleSource !== 'none' && <p className="text-warn">{t('Straightening changes the scale, so you need to confirm it again. Your measurements are kept where possible.')}</p>}
+              <button type="button" onClick={() => setCorners(START_CORNERS)} className="min-h-10 rounded-lg border border-line px-2">{t('Reset points')}</button>
+            </>}
+            {!corners && <><p className="text-ink-2">{t('Crop to the plan, turn it upright and straighten it, so walls are horizontal and vertical. Keep one labeled dimension in view for the next step.')}</p>
             <div className="grid grid-cols-2 gap-2">
               <button type="button" onClick={() => turn(-1)} className="flex min-h-10 items-center justify-center gap-2 rounded-lg border border-line px-2"><RotateCcw size={14} />{t('Turn left')}</button>
               <button type="button" onClick={() => turn(1)} className="flex min-h-10 items-center justify-center gap-2 rounded-lg border border-line px-2"><RotateCw size={14} />{t('Turn right')}</button>
@@ -157,13 +179,16 @@ export function ReferenceImageEditor({ planKey, plan, image }: Props) {
               <span className="flex justify-between font-semibold text-ink-2">{t('Straighten')}<span className="font-mono">{formatNumber(angle, 1, 1)}°</span></span>
               <input data-image-angle type="range" min={-MAX_STRAIGHTEN} max={MAX_STRAIGHTEN} step={0.1} value={angle} onChange={event => change({ angle: Number(event.target.value) })} />
             </label>
-            {isAdjusted(adjustment) && <button type="button" onClick={() => change(NO_ADJUSTMENT)} className="min-h-10 rounded-lg border border-line px-2">{t('Discard these changes')}</button>}
+            {adjusted && <button type="button" onClick={() => change(NO_ADJUSTMENT)} className="min-h-10 rounded-lg border border-line px-2">{t('Discard these changes')}</button>}
+            </>}
             {canResetImage(plan) && <button type="button" data-image-reset onClick={() => setFailed(!resetImage(planKey))} className="min-h-10 rounded-lg border border-line px-2">{t('Go back to the whole uploaded image')}</button>}
-            {hasWork && (isAdjusted(adjustment) || canResetImage(plan)) && <p className="text-ink-3">{t('Your corrections move with the image. Undo steps are cleared, and rooms need to be detected again.')}</p>}
+            {hasWork && (adjusted || corners || canResetImage(plan)) && <p className="text-ink-3">{t('Your corrections move with the image. Undo steps are cleared, and rooms need to be detected again.')}</p>}
             {failed && <p role="alert" className="text-miss">{t('The image cannot be changed this way: the part that is left would be too small or too large.')}</p>}
           </div>
           <footer className="border-t border-line p-3">
-            <button type="button" data-image-next onClick={next} className="min-h-10 w-full rounded-lg bg-brand px-2 text-sm font-semibold text-white">{isAdjusted(adjustment) ? t('Apply and continue') : t('Continue')}</button>
+            {corners
+              ? <button type="button" data-photo-straighten disabled={!validCorners(corners)} onClick={straighten} className="min-h-10 w-full rounded-lg bg-brand px-2 text-sm font-semibold text-white disabled:opacity-40">{t('Straighten photo')}</button>
+              : <button type="button" data-image-next onClick={next} className="min-h-10 w-full rounded-lg bg-brand px-2 text-sm font-semibold text-white">{adjusted ? t('Apply and continue') : t('Continue')}</button>}
           </footer>
         </aside>
       </div>

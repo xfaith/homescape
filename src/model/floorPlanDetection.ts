@@ -1,3 +1,4 @@
+import { analyzeBackground, darkOnLight } from './floorPlanPolarity'
 import type { ReferencePlan } from './referencePlan'
 import type { FloorMaterial } from './types'
 
@@ -101,6 +102,8 @@ export interface DetectionOptions {
   exteriorWindowsOnly?: boolean
   suppressDetachedObjects?: boolean
   hatchNoiseFilter?: boolean
+  /** Whether walls are darker or lighter than the background; found from the image when not set */
+  wallColor?: 'dark' | 'light'
 }
 
 export const DEFAULT_DETECTION_OPTIONS: DetectionOptions = {
@@ -246,58 +249,71 @@ export function closeHatchGaps(
   return pass(pass(pass(pass(mask, true, true), false, true), true, false), false, false)
 }
 
+/** Detection works on at most this many pixels per side */
+export const MAX_DETECTION_SIDE = 1024
+
+export interface DetectionInput {
+  /** RGBA, four bytes per pixel */
+  pixels: Uint8ClampedArray
+  width: number
+  height: number
+  /** Width of the image in metres */
+  widthM: number
+}
+
+/** A detection result as plain data, so it can come from a worker */
+export interface PixelDetection extends Pick<DetectionInput, 'width' | 'height' | 'widthM'> {
+  rooms: DetectedRoom[]
+  /** Colors of the wall mask, RGBA */
+  mask: Uint8ClampedArray<ArrayBuffer>
+  skippedAt: { x: number; y: number }[]
+}
+
+/** Pixels of the reference image at detection size, on white; null when there is nothing to detect */
+export function readDetectionInput(plan: Pick<ReferencePlan, 'image' | 'width'>): DetectionInput | null {
+  if (!Number.isFinite(plan.width) || plan.width <= 0 || plan.image.width <= 0 || plan.image.height <= 0) return null
+  const scale = Math.min(1, MAX_DETECTION_SIDE / Math.max(plan.image.width, plan.image.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(plan.image.width * scale))
+  canvas.height = Math.max(1, Math.round(plan.image.height * scale))
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.drawImage(plan.image, 0, 0, canvas.width, canvas.height)
+  return { pixels: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height, widthM: plan.width }
+}
+
+/** The result as the rest of the app uses it, with the mask as an image address */
+export function finishDetection({ rooms, mask, width, height, skippedAt }: PixelDetection): DetectionResult {
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return { rooms: [], wallMask: '' }
+  ctx.putImageData(new ImageData(mask, width, height), 0, 0)
+  return { rooms, wallMask: canvas.toDataURL('image/png'), skippedRegions: skippedAt.length, skippedAt }
+}
+
+/** Detection on the page itself; the app uses floorPlanDetector.ts, which runs in the background */
 export function detectFloorPlan(
-  plan: ReferencePlan,
+  plan: Pick<ReferencePlan, 'image' | 'width'>,
   options: DetectionOptions = DEFAULT_DETECTION_OPTIONS,
   edits: readonly BoundaryEdit[] = [],
 ): DetectionResult {
-  if (!Number.isFinite(plan.width) || plan.width <= 0 ||
-      plan.image.width <= 0 || plan.image.height <= 0) {
-    return { rooms: [], wallMask: '' }
-  }
-  const MAX_SIZE = 1024
-
-  const scale = Math.min(
-    1,
-    MAX_SIZE / Math.max(
-      plan.image.width,
-      plan.image.height,
-    ),
-  )
-
-  const width = Math.max(
-    1,
-    Math.round(plan.image.width * scale),
-  )
-
-  const height = Math.max(
-    1,
-    Math.round(plan.image.height * scale),
-  )
-
-  const canvas = document.createElement('canvas')
-
-  canvas.width = width
-  canvas.height = height
-
-  const ctx = canvas.getContext('2d')
-
-  if (!ctx) {
-  return {
-    rooms: [],
-    wallMask: '',
-  }
+  const input = readDetectionInput(plan)
+  return input ? finishDetection(detectPixels(input, options, edits)) : { rooms: [], wallMask: '' }
 }
 
-  ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, width, height)
-
-  ctx.drawImage(plan.image, 0, 0, width, height)
-
-  const pixels = ctx.getImageData(
-    0, 0, width, height,
-  ).data
-
+/** The detection itself. No browser functions here: it also runs in a worker. */
+export function detectPixels(
+  { pixels: original, width, height, widthM }: DetectionInput,
+  options: DetectionOptions,
+  edits: readonly BoundaryEdit[] = [],
+): PixelDetection {
+  // Light walls on a dark background become dark walls on white, so every threshold below means the same
+  const background = options.wallColor === 'dark' ? null : analyzeBackground(original)
+  const pixels = background && (options.wallColor === 'light' || background.dark) ? darkOnLight(original, background) : original
   const total = width * height
 
   const dark = new Uint8Array(total)
@@ -311,7 +327,7 @@ export function detectFloorPlan(
 const horizontalDoorCandidates = new Uint8Array(total)
 const verticalDoorCandidates = new Uint8Array(total)
 
-  const metersPerPixel = plan.width / width
+  const metersPerPixel = widthM / width
 
   const minLength = Math.max(
     5,
@@ -1255,20 +1271,7 @@ rooms.push({
     }
   }
   // Generate a transparent image of the detected wall mask.
-const wallCanvas = document.createElement('canvas')
-
-wallCanvas.width = width
-wallCanvas.height = height
-
-const wallCtx = wallCanvas.getContext('2d')
-
-let wallMask = ''
-
-if (wallCtx) {
-  const wallImage = wallCtx.createImageData(
-    width,
-    height,
-  )
+  const mask = new Uint8ClampedArray(total * 4)
 
   for (let i = 0; i < total; i++) {
     if (!expanded[i]) continue
@@ -1278,52 +1281,49 @@ if (wallCtx) {
 const correction = manual?.[i] ?? 0
 if (correction === 1 || correction === 2 || correction === 3 || correction === 5 || correction === 6 || correction === 7) {
   const color = correction === 1 ? [239, 68, 68] : correction === 2 ? [249, 115, 22] : correction === 3 ? [59, 130, 246] : correction === 6 ? WALL_OPENING_RGB : correction === 7 ? OUTDOOR_BOUNDARY_RGB : VIRTUAL_BOUNDARY_RGB
-  wallImage.data[offset] = color[0]
-  wallImage.data[offset + 1] = color[1]
-  wallImage.data[offset + 2] = color[2]
+  mask[offset] = color[0]
+  mask[offset + 1] = color[1]
+  mask[offset + 2] = color[2]
 } else if (structuralWalls[i] && !(options.outlinedOpenings && windowMask[i])) {
   // Red: structural walls.
-  wallImage.data[offset] = 239
-  wallImage.data[offset + 1] = 68
-  wallImage.data[offset + 2] = 68
+  mask[offset] = 239
+  mask[offset + 1] = 68
+  mask[offset + 2] = 68
 
 } else if (windowMask[i]) {
   // Blue: inferred windows.
-  wallImage.data[offset] = 59
-  wallImage.data[offset + 1] = 130
-  wallImage.data[offset + 2] = 246
+  mask[offset] = 59
+  mask[offset + 1] = 130
+  mask[offset + 2] = 246
 
 } else if (doorwayMask[i]) {
   // Orange: inferred doorways.
-  wallImage.data[offset] = 249
-  wallImage.data[offset + 1] = 115
-  wallImage.data[offset + 2] = 22
+  mask[offset] = 249
+  mask[offset + 1] = 115
+  mask[offset + 2] = 22
 
 } else if (repairMask[i]) {
   // Purple: repaired wall gaps.
-  wallImage.data[offset] = 168
-  wallImage.data[offset + 1] = 85
-  wallImage.data[offset + 2] = 247
+  mask[offset] = 168
+  mask[offset + 1] = 85
+  mask[offset + 2] = 247
 
 } else {
   // Red: remaining wall boundaries.
-  wallImage.data[offset] = 239
-  wallImage.data[offset + 1] = 68
-  wallImage.data[offset + 2] = 68
+  mask[offset] = 239
+  mask[offset + 1] = 68
+  mask[offset + 2] = 68
 }
 
-wallImage.data[offset + 3] = 210
+mask[offset + 3] = 210
   }
-
-  wallCtx.putImageData(wallImage, 0, 0)
-
-  wallMask = wallCanvas.toDataURL('image/png')
-}
 
 return {
   rooms: rooms.sort((a, b) => b.area - a.area),
-  wallMask,
-  skippedRegions: skippedAt.length,
+  mask,
+  width,
+  height,
+  widthM,
   skippedAt,
 }
 }

@@ -1,6 +1,6 @@
-import { applyAffine, type Affine } from './floorPlanAffine'
 import { positive } from './floorPlanCoordinates'
 import { mergeDetectedRooms, type DetectedRoom } from './floorPlanDetection'
+import { depthAt, project, type Projection } from './floorPlanProjection'
 
 /*
  * Detected regions as cells. A region is stored as an SVG path of rectangles in a 1000 x 1000 space ("M x y h w v h h -w Z"
@@ -144,10 +144,10 @@ export function carryRoomEdits(previous: DetectedRoom[], excluded: DetectedRoom[
 }
 
 /**
- * Regions after the image was cropped or turned. `toOld` maps new normalized image coordinates to the old ones. Regions
+ * Regions after the image was cropped, turned or straightened. `toOld` maps new normalized image coordinates to the old ones. Regions
  * outside the new image disappear; merged pieces stay apart so the next detection can still match them.
  */
-export function remapRooms(rooms: DetectedRoom[], toOld: Affine, scale: { width: number; aspect: number }): DetectedRoom[] {
+export function remapRooms(rooms: DetectedRoom[], toOld: Projection, scale: { width: number; aspect: number }): DetectedRoom[] {
   const labels = new Int32Array(PATH * PATH)
   const owners: { room: number; runs: Run[] }[] = []
   rooms.forEach((room, index) => roomPieces(room).forEach(runs => {
@@ -159,7 +159,9 @@ export function remapRooms(rooms: DetectedRoom[], toOld: Affine, scale: { width:
     for (let x = 0; x <= PATH; x++) {
       let label = 0
       if (x < PATH) {
-        const p = applyAffine(toOld, { x: (x + 0.5) / PATH, y: (y + 0.5) / PATH })
+        const at = { x: (x + 0.5) / PATH, y: (y + 0.5) / PATH }
+        // Behind the horizon of a photo there is nothing to take over
+        const p = depthAt(toOld, at) > 1e-6 ? project(toOld, at) : { x: -1, y: -1 }
         const cx = Math.floor(p.x * PATH), cy = Math.floor(p.y * PATH)
         if (cx >= 0 && cy >= 0 && cx < PATH && cy < PATH) label = labels[cy * PATH + cx]
       }

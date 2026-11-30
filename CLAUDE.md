@@ -68,7 +68,7 @@ npm run check:weather   # HA weather: rain, snow, storm, fog, wind, clouds, prev
 npm run check:dashboard # Dashboard customization: moving and dragging cards, hiding cards, tiles and rows, favorites, saving, new rooms, sync to HA, reset, phone: 15 checks
 npm run check:apartment # apartment mode: House / Apartment and the building floor, floor names, no roof or roof controls, the street below with the facade, nobody waiting outside, arrivals and the walk inside the entrance, reload, undo: 17 checks
 npm run check:windows   # fixed windows: the Opens / Fixed switch, no hinge or flip on a fixed window, the preset card, undo; sliding doors, double windows, wall openings, garage door width: 38 checks
-npm run check:floor-plan # reference floor plan guide: image changes, scale from several lines, detecting again without losing corrections, review list, generation, drafts (reloads, two tabs, unreadable and newer data), project files, meters and feet, themes, phone (docs/floor-plan-workspace.md): 180 checks
+npm run check:floor-plan # reference floor plan guide: image changes, photos taken at an angle, scale from several lines, light walls, automatic plan type on drawn samples (tools/floor-plan-samples.mjs), detection in the background, detecting again without losing corrections, review list, generation, drafts (reloads, two tabs, unreadable and newer data), project files, meters and feet, themes, phone (docs/floor-plan-workspace.md): 222 checks
 npm run check:home      # editing and items: doors, bindings, shaped rooms, resizing, deletion, item settings and models, the L sectional sofa, lights, migrations, people cues, groups, storage protection: 201 checks
 ```
 

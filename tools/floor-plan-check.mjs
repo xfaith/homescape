@@ -1,13 +1,20 @@
 // Coordinate regression checks for the 2D workspace. `npm run dev` must be running first.
 import { chromium } from 'playwright'
+import { drawSample, sampleAccuracy, SAMPLE_STYLES } from './floor-plan-samples.mjs'
 
 const BASE = process.env.HOMESCAPE_URL ?? 'http://localhost:5190/'
 let failures = 0
+const report = (condition, name) => {
+  console.log(`${condition ? 'PASS' : 'FAIL'} ${name}`)
+  if (!condition) failures += 1
+}
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
 const page = await browser.newPage()
 await page.goto(BASE)
 
-const results = await page.evaluate(async () => {
+const results = await page.evaluate(async ({ styles, drawSource, accuracySource }) => {
+  const drawSample = new Function(`return ${drawSource}`)()
+  const sampleAccuracy = new Function(`return ${accuracySource}`)()
   const m = await import('/src/model/floorPlanCoordinates.ts')
   const importer = await import('/src/model/floorPlanImport.ts')
   const review = await import('/src/model/floorPlanReview.ts')
@@ -16,7 +23,10 @@ const results = await page.evaluate(async () => {
   const referencePlan = await import('/src/model/referencePlan.ts')
   const units = await import('/src/model/units.ts')
   const calibration = await import('/src/model/floorPlanCalibration.ts')
-  const affine = await import('/src/model/floorPlanAffine.ts')
+  const projection = await import('/src/model/floorPlanProjection.ts')
+  const polarity = await import('/src/model/floorPlanPolarity.ts')
+  const auto = await import('/src/model/floorPlanAuto.ts')
+  const detector = await import('/src/model/floorPlanDetector.ts')
   const imageModel = await import('/src/model/floorPlanImage.ts')
   const regions = await import('/src/model/floorPlanRegions.ts')
   const guide = await import('/src/model/floorPlanGuide.ts')
@@ -168,12 +178,12 @@ const results = await page.evaluate(async () => {
   const close = (a, b) => near(a.x, b.x, 1e-6) && near(a.y, b.y, 1e-6)
   const whole = { x: 0, y: 0, w: 1, h: 1 }
   const quarter = imageModel.adjustmentMatrix(2, { turns: 1, angle: 0, crop: whole })
-  check(close(affine.applyAffine(quarter, { x: 1, y: 0 }), { x: 0, y: 0 }) && close(affine.applyAffine(quarter, { x: 0, y: 0 }), { x: 0, y: 1 }), 'a quarter turn moves the top left corner to the top right')
+  check(close(projection.project(quarter, { x: 1, y: 0 }), { x: 0, y: 0 }) && close(projection.project(quarter, { x: 0, y: 0 }), { x: 0, y: 1 }), 'a quarter turn moves the top left corner to the top right')
   const cropped = imageModel.adjustmentMatrix(2, { turns: 0, angle: 0, crop: { x: .25, y: .5, w: .5, h: .5 } })
-  check(close(affine.applyAffine(cropped, { x: 0, y: 0 }), { x: .25, y: .5 }) && close(affine.applyAffine(cropped, { x: 1, y: 1 }), { x: .75, y: 1 }), 'a crop maps its corners to the right part of the image')
+  check(close(projection.project(cropped, { x: 0, y: 0 }), { x: .25, y: .5 }) && close(projection.project(cropped, { x: 1, y: 1 }), { x: .75, y: 1 }), 'a crop maps its corners to the right part of the image')
   const tilted = imageModel.adjustmentMatrix(1.6, { turns: 3, angle: 7.5, crop: { x: .1, y: .2, w: .6, h: .7 } })
-  const backAndForth = affine.applyAffine(affine.invertAffine(tilted), affine.applyAffine(tilted, { x: .3, y: .8 }))
-  check(close(backAndForth, { x: .3, y: .8 }) && affine.invertAffine([0, 0, 0, 0, 0, 0]) === null, 'image changes can be undone exactly, and impossible ones are refused')
+  const backAndForth = projection.project(projection.invert(tilted), projection.project(tilted, { x: .3, y: .8 }))
+  check(close(backAndForth, { x: .3, y: .8 }) && projection.invert([0, 0, 0, 0, 0, 0, 0, 0, 1]) === null, 'image changes can be undone exactly, and impossible ones are refused')
   let turnedCrop = { x: .1, y: .2, w: .3, h: .4 }
   for (let i = 0; i < 4; i++) turnedCrop = imageModel.turnCrop(turnedCrop)
   check(near(turnedCrop.x, .1, 1e-9) && near(turnedCrop.y, .2, 1e-9) && near(turnedCrop.w, .3, 1e-9), 'four quarter turns bring a crop back')
@@ -246,8 +256,8 @@ const results = await page.evaluate(async () => {
   const mask1 = document.createElement('canvas')
   mask1.width = 30; mask1.height = 20
   const projectPlan = {
-    id: 'x', image: photo, source: photo, toSource: affine.IDENTITY, revision: 0, name: 'Plan.png', aspect: 1.5, width: 10, scaleSource: 'measured', step: 'review', open: true,
-    measurements: [{ id: 'a', a: { x: -.2, y: 0 }, b: { x: 1, y: 0 }, distance: 9 }], scaleDraft: null, imageDraft: { turns: 1, angle: 2, crop: { x: .1, y: .1, w: .9, h: .5 } },
+    id: 'x', image: photo, source: photo, toSource: projection.IDENTITY, revision: 0, name: 'Plan.png', aspect: 1.5, width: 10, scaleSource: 'measured', step: 'review', open: true,
+    measurements: [{ id: 'a', a: { x: -.2, y: 0 }, b: { x: 1, y: 0 }, distance: 9 }], scaleDraft: null, imageDraft: { turns: 1, angle: 2, crop: { x: .1, y: .1, w: .9, h: .5 } }, cornerDraft: imageModel.START_CORNERS,
     x: 1, z: 2, rotation: 90, opacity: .5, visible: true,
   }
   const projectSession = { ...first, rooms: [{ ...merged, unclear: true }], excluded: [box(9, 0, 900, 50, 50)], wallMask: mask1.toDataURL('image/png'), edits: [edit], lost: ['Closet'], history: [1, 2] }
@@ -272,7 +282,10 @@ const results = await page.evaluate(async () => {
     'path bomb': c => { c.session.rooms[0].regionPath = 'M0 0h1000v1000h-1000Z '.repeat(5) },
     'missing number': c => { c.plan.width = null },
     'zero width': c => { c.plan.width = 0 },
-    'flat transform': c => { c.plan.toSource = [0, 0, 0, 0, 0, 0] },
+    'flat transform': c => { c.plan.toSource = [0, 0, 0, 0, 0, 0, 0, 0, 1] },
+    'view behind the horizon': c => { c.plan.toSource = [1, 0, 0, 0, 1, 0, -2, 0, 1] },
+    'three corners': c => { c.plan.cornerDraft.pop() },
+    'unknown wall color': c => { c.session.options.wallColor = 'red' },
     'short transform': c => { c.plan.toSource = [1, 0] },
     'unknown tool': c => { c.session.edits[0].tool = 'script' },
     'unknown preset': c => { c.session.preset = '__proto__' },
@@ -283,7 +296,113 @@ const results = await page.evaluate(async () => {
   const accepted = []
   for (const [name, change] of Object.entries(bad)) if (await refusal(change) !== 'unreadable') accepted.push(`${name}: ${await refusal(change)}`)
   check(!accepted.length, `damaged or hostile project files are refused ${accepted.join('; ')}`)
-  check(await refusal(c => { c.v = 2 }) === 'newer' && await projects.readProjectFile(new Blob(['{oops'])).catch(error => error.code) === 'unreadable', 'files from a newer version are told apart from broken ones')
+  check(await refusal(c => { c.v = 3 }) === 'newer' && await projects.readProjectFile(new Blob(['{oops'])).catch(error => error.code) === 'unreadable', 'files from a newer version are told apart from broken ones')
+
+  const older = structuredClone(raw)
+  older.v = 1
+  older.plan.toSource = [.5, 0, 0, 1, .25, 0]
+  delete older.plan.cornerDraft
+  delete older.session.autoType
+  const migrated = await projects.readProjectFile(new Blob([JSON.stringify(older)]))
+  const oldView = projection.project(migrated.plan.toSource, { x: 1, y: .5 })
+  check(migrated.plan.toSource.length === 9 && close(oldView, { x: .75, y: .5 }) && migrated.session.autoType === false && migrated.session.rooms[0].name === 'Suite' && projects.projectData(migrated.plan, migrated.session).v === 2, 'a project saved by the previous version opens with the same crop and plan type')
+
+  // Photos taken at an angle
+  const quad = [{ x: .2, y: .1 }, { x: .85, y: .2 }, { x: .95, y: .9 }, { x: .05, y: .8 }]
+  const toQuad = projection.squareToCorners(quad)
+  const unit = projection.UNIT_CORNERS
+  check(unit.every((corner, i) => close(projection.project(toQuad, corner), quad[i])) && quad.every((corner, i) => close(projection.project(projection.invert(toQuad), corner), unit[i])), 'four corners map to a rectangle and back')
+  const twice = projection.compose(toQuad, cropped)
+  check(close(projection.project(twice, { x: .3, y: .6 }), projection.project(toQuad, projection.project(cropped, { x: .3, y: .6 }))) && !projection.isAffine(toQuad) && projection.isAffine(projection.compose(cropped, quarter)) && projection.isIdentity(projection.compose(projection.invert(toQuad), toQuad)), 'projections combine with crops and cancel out exactly')
+  check(imageModel.validCorners(quad) && !imageModel.validCorners([quad[0], quad[2], quad[1], quad[3]]) && !imageModel.validCorners([quad[1], quad[0], quad[3], quad[2]]) && !imageModel.validCorners([{ x: .5, y: .5 }, { x: .52, y: .5 }, { x: .52, y: .52 }, { x: .5, y: .52 }]) && !imageModel.validCorners([quad[0], quad[1], { x: .3, y: .25 }, quad[3]]), 'crossed, mirrored, tiny and dented corner shapes are refused')
+  // Depth falls to zero at x = 0.5: the far half has no place in the new image
+  const horizon = [1, 0, 0, 0, 1, 0, -2, 0, 1]
+  const cutLine = projection.projectLine(horizon, { x: 0, y: .5 }, { x: 1, y: .5 })
+  check(cutLine && cutLine.every(point => Number.isFinite(point.x) && Math.abs(point.x) <= 1000 && point.x >= 0) && projection.projectLine(horizon, { x: 0, y: .5 }, { x: 1, y: .5 }, true) === null && projection.projectLine(horizon, { x: .8, y: 0 }, { x: .9, y: 1 }) === null, 'strokes are cut at the horizon, and measured lines that would be cut are dropped')
+  check(regions.remapRooms([box(1, 0, 0, 1000, 1000)], horizon, { width: 5, aspect: 1 }).every(entry => entry.x + entry.width <= .51), 'rooms never come back from behind the horizon')
+
+  /** Corners of a sheet (width to height `ratio`) as a camera sees them, in long sides of a 4:3 photo */
+  const photograph = (ratio, pitch, yaw, focal) => {
+    const points = [[-ratio, -1], [ratio, -1], [ratio, 1], [-ratio, 1]].map(([x, y]) => {
+      const x1 = x * Math.cos(yaw), z1 = -x * Math.sin(yaw)
+      return { x: x1, y: y * Math.cos(pitch) - z1 * Math.sin(pitch), z: y * Math.sin(pitch) + z1 * Math.cos(pitch) + 2.6 * Math.max(1, ratio) * Math.max(1, focal / .8) }
+    })
+    return points.map(point => ({ x: focal * point.x / point.z, y: focal * point.y / point.z }))
+  }
+  const estimates = []
+  for (const ratio of [.7, 1, 1.4, 2]) {
+    for (const [pitch, yaw] of [[0, 0], [.5, 0], [-.7, 0], [0, .6], [.5, .4], [.35, -.6]]) estimates.push({ ratio, pitch, yaw, found: projection.rectangleAspect(photograph(ratio, pitch, yaw, .8)) })
+  }
+  const worstEstimate = Math.max(...estimates.map(({ ratio, found }) => Math.abs(found / ratio - 1)))
+  const averaged = (() => { const c = photograph(1.4, -.7, 0, .8); const l = (a, b) => Math.hypot(a.x - b.x, a.y - b.y); return (l(c[0], c[1]) + l(c[3], c[2])) / (l(c[0], c[3]) + l(c[1], c[2])) })()
+  check(worstEstimate < .02 && Math.abs(averaged / 1.4 - 1) > .15, `proportions are found from the perspective (at most ${(worstEstimate * 100).toFixed(1)}% off; side lengths alone are ${(Math.abs(averaged / 1.4 - 1) * 100).toFixed(0)}% off)`)
+  const zoomed2 = projection.rectangleAspect(photograph(1.4, .5, .45, 1.3))
+  const zoomedOneWay = projection.rectangleAspect(photograph(1.4, .5, 0, 1.3))
+  check(Math.abs(zoomed2 / 1.4 - 1) < .02 && Math.abs(zoomedOneWay / 1.4 - 1) < .2, `another lens is recognized, and where it cannot be the estimate stays close enough to correct in the Scale step (${(Math.abs(zoomedOneWay / 1.4 - 1) * 100).toFixed(0)}% off)`)
+  check([[unit[0], unit[0], unit[0], unit[0]], quad.map(p => ({ x: p.x * 1e-9, y: p.y }))].every(corners => { const value = projection.rectangleAspect(corners); return Number.isNaN(value) || value >= 0 }) && Number.isFinite(projection.rectangleAspect(unit)), 'impossible corners do not break the estimate')
+
+  // Drawn through a projection and straightened again, a picture comes back in place
+  const card = document.createElement('canvas')
+  card.width = 400; card.height = 300
+  const cardContext = card.getContext('2d')
+  cardContext.fillStyle = '#fff'; cardContext.fillRect(0, 0, 400, 300)
+  cardContext.fillStyle = '#00f'; cardContext.fillRect(200, 150, 200, 150)
+  const photoOfCard = imageModel.renderImage(card, projection.invert(toQuad), 800, 600)
+  const straightCard = imageModel.renderImage(photoOfCard, toQuad, 400, 300)
+  const nearColor = (canvas, x, y, color) => pixel(canvas, x, y).split(',').every((value, i) => Math.abs(Number(value) - color[i]) < 12)
+  check(nearColor(straightCard, 300, 225, [0, 0, 255]) && nearColor(straightCard, 100, 75, [255, 255, 255]) && nearColor(straightCard, 192, 225, [255, 255, 255]) && nearColor(straightCard, 208, 225, [0, 0, 255]), 'a straightened photo shows everything in its place')
+
+  // Light walls on a dark background, and the automatic plan type, on drawn plans with known rooms
+  const presets = Object.entries(detection.DETECTION_PRESETS)
+  const wrongColor = [], notBest = [], notOffered = [], poor = [], slow = []
+  let compared = 0
+  for (const layout of [0, 1]) {
+    for (const style of styles) {
+      const sample = drawSample(style, layout)
+      const expectDark = style === 'whiteOnBlue' || style === 'darkMode'
+      if (polarity.imageBackground(sample.canvas).dark !== expectDark) wrongColor.push(`${style}/${layout}`)
+      const input = detection.readDetectionInput({ image: sample.canvas, width: sample.widthM })
+      const began = performance.now()
+      const tried = presets.map(([preset, options]) => {
+        const result = detection.detectPixels(input, options)
+        return { preset, result, measures: auto.measureDetection(result), accuracy: sampleAccuracy(sample.rooms, result.rooms) }
+      })
+      if (performance.now() - began > 15000) slow.push(style)
+      const best = Math.max(...tried.map(entry => entry.accuracy))
+      const choices = auto.rankDetections(tried).map(choice => tried.find(entry => entry.preset === choice.preset).accuracy)
+      compared++
+      if (choices[0] < best - 1e-9) notBest.push(`${style}/${layout} ${choices[0].toFixed(2)} of ${best.toFixed(2)}`)
+      if (Math.max(0, ...choices) < best - 1e-9) notOffered.push(`${style}/${layout}`)
+      if (choices.length > auto.MAX_CHOICES) notOffered.push(`${style}/${layout} ${choices.length} choices`)
+      if (best < .7) poor.push(`${style}/${layout} ${best.toFixed(2)}`)
+    }
+  }
+  check(!wrongColor.length && !poor.length && !slow.length, `${compared} drawn plans: light walls are recognized only where they are, and every style can be detected ${[...wrongColor, ...poor, ...slow].join(', ')}`)
+  check(!notOffered.length, `the automatic plan type always offers the best result ${notOffered.join(', ')}`)
+  check(notBest.length <= 1, `the automatic plan type puts the best result first (${compared - notBest.length} of ${compared}) ${notBest.join(', ')}`)
+  const blue = drawSample('whiteOnBlue', 0)
+  const blueInput = detection.readDetectionInput({ image: blue.canvas, width: blue.widthM })
+  const withColor = color => sampleAccuracy(blue.rooms, detection.detectPixels(blueInput, { ...detection.DETECTION_PRESETS.detailed, wallColor: color }).rooms)
+  check(withColor('light') === 1 && withColor('dark') < .5, 'the wall color can be set by hand')
+  const tones = value => { const data = new Uint8ClampedArray(4000); for (let i = 0; i < 1000; i++) data.set(value(i), i * 4); return polarity.analyzeBackground(data) }
+  check(!tones(() => [0, 0, 0, 255]).dark && !tones(() => [255, 255, 255, 255]).dark && !tones(i => [i % 256, i % 256, i % 256, 255]).dark && tones(i => i % 20 ? [20, 60, 160, 255] : [240, 240, 255, 255]).dark && !polarity.analyzeBackground(new Uint8ClampedArray(0)).dark, 'plain, gray and empty images are not taken for light on dark')
+  const bluePaper = imageModel.renderImage(blue.canvas, imageModel.adjustmentMatrix(4 / 3, { turns: 0, angle: 20, crop: whole }), 800, 700)
+  const whitePaper = imageModel.renderImage(drawSample('simple').canvas, imageModel.adjustmentMatrix(4 / 3, { turns: 0, angle: 20, crop: whole }), 800, 700)
+  check(nearColor(bluePaper, 3, 3, [29, 78, 216]) && nearColor(whitePaper, 3, 3, [255, 255, 255]), 'the corners of a straightened image get the color of its background')
+  const pair1 = { rooms: [box(1, 0, 0, 300, 300), box(2, 400, 0, 300, 300)] }
+  check(auto.sameResult(pair1, { rooms: [box(1, 405, 0, 295, 300), box(2, 0, 5, 300, 290)] }) && !auto.sameResult(pair1, { rooms: [box(1, 0, 0, 700, 300)] }) && !auto.sameResult(pair1, { rooms: [box(1, 0, 0, 300, 300), box(2, 400, 500, 300, 300)] }) && auto.rankDetections([]).length === 0, 'results that only differ by a few pixels count as one choice')
+
+  // In the background: the same result, and it can be cancelled
+  const jobPlan = { image: blue.canvas, width: blue.widthM }
+  const inBackground = (await detector.detectRooms(jobPlan, [detection.DETECTION_PRESETS.simple], [edit], new AbortController().signal, true))[0]
+  const onPage = detection.detectPixels(blueInput, detection.DETECTION_PRESETS.simple, [edit])
+  check(JSON.stringify(inBackground.result.rooms) === JSON.stringify(onPage.rooms) && inBackground.result.mask.every((value, i) => value === onPage.mask[i]) && JSON.stringify(inBackground.measures) === JSON.stringify(auto.measureDetection(onPage)), 'detection in the background gives exactly the same result as on the page')
+  const stop = new AbortController()
+  const stopped = detector.detectRooms(jobPlan, presets.map(([, options]) => options), [], stop.signal).then(() => 'finished', error => detector.isAbort(error) ? 'cancelled' : 'failed')
+  setTimeout(() => stop.abort(), 60)
+  const already = new AbortController()
+  already.abort()
+  check(await stopped === 'cancelled' && await detector.detectRooms(jobPlan, [{}], [], already.signal).then(() => 'finished', error => detector.isAbort(error) ? 'cancelled' : 'failed') === 'cancelled', 'a detection can be cancelled before and while it runs')
 
   // A 2 m door candidate on a facade becomes a sliding glass door instead of being rejected
   const maskSize = 200
@@ -301,12 +420,19 @@ const results = await page.evaluate(async () => {
   importer.fitDoorSwingCombination(hall, [], many)
   check(performance.now() - started < 3000, 'door swing search is bounded on plans with many doors')
   return checks
-})
+}, { styles: SAMPLE_STYLES, drawSource: drawSample.toString(), accuracySource: sampleAccuracy.toString() })
 
 for (const result of results) {
   if (!result.condition) failures += 1
   console.log(`${result.condition ? 'PASS' : 'FAIL'} ${result.name}`)
 }
+
+// A text that is the same as in English in every language was never translated; the i18n check counts it as present
+const { readFileSync: readLocale, readdirSync } = await import('node:fs')
+const locales = readdirSync('src/i18n/locales').map(name => JSON.parse(readLocale(`src/i18n/locales/${name}`, 'utf8')))
+const NAMES = new Set(['Home Assistant', 'SUV'])
+const untranslated = Object.keys(locales[0]).filter(key => !NAMES.has(key) && locales.every(locale => locale[key] === key))
+report(!untranslated.length, `every text is translated ${untranslated.slice(0, 5).join(' | ')}`)
 
 await page.waitForSelector('body[data-ready="1"]')
 await page.evaluate(() => window.__homescape.setMode('edit'))
@@ -332,10 +458,6 @@ const floorPlanPng = await page.evaluate(() => {
   return canvas.toDataURL('image/png').split(',')[1]
 })
 await upload.setInputFiles({ name: 'synthetic-floor-plan.png', mimeType: 'image/png', buffer: Buffer.from(floorPlanPng, 'base64') })
-const report = (condition, name) => {
-  console.log(`${condition ? 'PASS' : 'FAIL'} ${name}`)
-  if (!condition) failures += 1
-}
 const step = name => page.locator(`[data-reference-plan] [data-guide-step="${name}"]`)
 const goTo = async name => { await step(name).click(); await page.locator(`[data-reference-plan] [data-guide-step="${name}"][aria-current="step"]`).waitFor() }
 const levelId = () => page.evaluate(() => window.__homescape.getState().layout.levelId)
@@ -439,7 +561,7 @@ const themes = await page.evaluate(async () => {
   return { day, night }
 })
 report(themes.day.every((color, i) => color !== themes.night[i]) && !themes.day[2].includes('rgba(0, 0, 0, 0)'), 'the large surface follows the day and night themes and its cards have a background')
-report(await page.locator('[data-calibration-loupe]').isVisible(), 'a magnifier shows the point under the pointer')
+report(await page.locator('[data-plan-loupe]').isVisible(), 'a magnifier shows the point under the pointer')
 const pageZoom = await page.evaluate(() => new Promise(resolve => {
   const node = document.querySelector('[data-calibration-viewport]')
   const event = new WheelEvent('wheel', { deltaY: -40, ctrlKey: true, bubbles: true, cancelable: true, clientX: 300, clientY: 300 })
@@ -553,6 +675,9 @@ const pastAfter = await page.evaluate(() => window.__homescape.getState().layout
 const undoIsolated = pastBefore > 0 && pastAfter === pastBefore
 console.log(`${undoIsolated ? 'PASS' : 'FAIL'} Ctrl+Z in the 2D workspace never undoes the hidden 3D plan`)
 if (!undoIsolated) failures += 1
+const automaticFirst = await page.locator('[data-plan-auto]').getAttribute('aria-pressed') === 'true' && await page.locator('[data-tuning]').count() === 0
+report(automaticFirst, 'a new plan starts with the automatic plan type')
+await page.locator('[data-plan-type="detailed"]').click()
 const settingsVisible = await page.getByText('Advanced detection settings', { exact: false }).first().isVisible() && await page.locator('[data-plan-type]').count() === 6
 console.log(`${settingsVisible ? 'PASS' : 'FAIL'} detection settings remain in the sidebar`)
 if (!settingsVisible) failures += 1
@@ -873,6 +998,237 @@ report(reachable && !overflow, 'on a phone the list and Apply stay reachable, wi
 await phoneApply.tap()
 await phone.locator('[data-reference-plan] [data-guide-step="scale"][data-state="done"]').waitFor()
 report(true, 'a scale can be set entirely by touch')
+const phoneErrors = []
+phone.on('pageerror', error => phoneErrors.push(error.message))
+await phone.locator('[data-detect]').tap()
+await phone.locator('[data-type-choice]').first().waitFor()
+await phone.waitForTimeout(300)
+const question = await phone.locator('[data-type-choices] p').first().evaluate(node => {
+  const rect = node.getBoundingClientRect()
+  const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+  return hit === node
+})
+await phone.locator('[data-type-choice]').first().tap()
+await phone.locator('[data-detect-result]').waitFor()
+report(question && !phoneErrors.length, `on a phone the results start with the question and can be chosen ${phoneErrors.join('; ')}`)
+
+// Automatic plan type, running detections and photos, in a browser where the background file can be slowed or blocked
+const samplePng = async (tab, style, layout = 0) => Buffer.from(await tab.evaluate(({ source, style, layout }) => new Function(`return ${source}`)()(style, layout).canvas.toDataURL('image/png').split(',')[1], { source: drawSample.toString(), style, layout }), 'base64')
+const goToLab = async name => { await lab.locator(`[data-reference-plan] [data-guide-step="${name}"]`).click(); await lab.locator(`[data-reference-plan] [data-guide-step="${name}"][aria-current="step"]`).waitFor() }
+const studio = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-GB' })
+const lab = await studio.newPage()
+const labErrors = []
+lab.on('pageerror', error => labErrors.push(error.message))
+let workerMode = 'normal'
+let workerStarts = 0
+// The worker's own request; the page imports the same file under its plain name
+await lab.route(/floorPlanWorker\.ts\?.*worker_file/, async route => {
+  workerStarts++
+  if (workerMode === 'blocked') return route.abort()
+  if (workerMode === 'slow') await new Promise(resolve => setTimeout(resolve, 2500))
+  return route.continue().catch(() => {})
+})
+await lab.goto(BASE)
+await lab.waitForSelector('body[data-ready="1"]')
+await lab.evaluate(() => { window.__homescape.setMode('edit'); window.__homescape.getState().layout.addLevel({}) })
+await lab.getByLabel('Upload reference image').setInputFiles({ name: 'blue.png', mimeType: 'image/png', buffer: await samplePng(lab, 'whiteOnBlue') })
+await lab.locator('[data-image-next]').click()
+await lab.locator('#reference-width').fill('15 m')
+await lab.locator('#reference-width').press('Enter')
+await lab.locator('[data-continue-detect]').click()
+report(await lab.locator('[data-wall-color-found="light"]').isVisible(), 'the Detect step says that it found light walls')
+await lab.locator('[data-detect]').click()
+await lab.locator('[data-type-choices]').waitFor()
+const offered = await lab.locator('[data-type-choice]').count()
+const labSession = () => lab.evaluate(() => {
+  const session = Object.values(window.__homescape.floorPlan().sessions)[0]
+  return session && { rooms: session.rooms?.map(({ x, y, width, height }) => ({ x, y, width, height })) ?? null, auto: session.autoType, preset: session.preset, history: session.history.length, names: session.rooms?.map(room => room.name ?? ''), edits: session.edits.length, options: session.options }
+})
+const beforeChoice = await labSession()
+report(offered >= 1 && offered <= 3 && !beforeChoice?.rooms && workerStarts === 1, `the automatic plan type offers ${offered} results and changes nothing before one is chosen`)
+const readOnlyTools = await lab.getByTitle('Add wall').isDisabled()
+const shownMask = () => lab.locator('[data-floor-plan-workspace] img[src^="data:image/png"]').nth(1).getAttribute('src')
+const firstMask = await shownMask()
+let maskChanges = true
+if (offered > 1) {
+  await lab.locator('[data-type-choice]').nth(1).focus()
+  await lab.waitForTimeout(100)
+  maskChanges = await shownMask() !== firstMask && await lab.locator('[data-type-choice]').nth(1).getAttribute('data-shown') === 'true'
+  await lab.locator('[data-type-choice]').nth(0).focus()
+}
+const inView = await lab.locator('[data-type-choice]').first().evaluate(node => { const rect = node.getBoundingClientRect(); return rect.top > 0 && rect.bottom < innerHeight })
+report(readOnlyTools && maskChanges && inView && await lab.locator('[data-plan-type]').count() === 0, 'the results come first, and each one can be looked at in full size but not edited')
+await lab.screenshot({ path: 'shots/floor-plan-choices.png' })
+const bestPreset = await lab.locator('[data-type-choice]').first().getAttribute('data-type-choice')
+await lab.locator('[data-type-choice]').first().click()
+const afterChoice = await labSession()
+const blueRooms = await lab.evaluate(source => new Function(`return ${source}`)()('whiteOnBlue', 0).rooms, drawSample.toString())
+report(afterChoice.preset === bestPreset && !afterChoice.auto && sampleAccuracy(blueRooms, afterChoice.rooms) === 1 && await lab.locator('[data-outdated]').count() === 0 && await lab.locator('[data-type-choices]').count() === 0, 'choosing a result takes over exactly what was shown, with its settings')
+await lab.locator('[data-plan-auto]').click()
+await lab.locator('[data-detect]').click()
+await lab.locator('[data-type-choices]').waitFor()
+await lab.locator('[data-type-none]').click()
+report(await lab.locator('[data-type-choices]').count() === 0 && !(await labSession()).auto && JSON.stringify((await labSession()).rooms) === JSON.stringify(afterChoice.rooms), 'refusing all results goes back to the settings and keeps the rooms')
+await lab.locator('[data-plan-auto]').click()
+report(await lab.locator('[data-type-choices]').count() === 0, 'refused results do not come back')
+await lab.locator('[data-wall-color="dark"]').click()
+report(await lab.locator('[data-outdated="settings"]').isVisible() && (await labSession()).options.wallColor === 'dark', 'another wall color marks the result until rooms are detected again')
+await lab.locator('[data-wall-color="auto"]').click()
+await lab.locator(`[data-plan-type="${bestPreset}"]`).click()
+
+workerMode = 'slow'
+const beforeCancel = await labSession()
+await lab.locator('[data-detect]').click()
+await lab.locator('[data-workspace-cancel]').waitFor()
+const ticks = await lab.evaluate(() => new Promise(resolve => {
+  let last = performance.now(), gap = 0
+  const began = last
+  const tick = now => {
+    gap = Math.max(gap, now - last)
+    last = now
+    if (now - began < 700) requestAnimationFrame(tick)
+    else resolve(gap)
+  }
+  requestAnimationFrame(tick)
+}))
+await lab.locator('[data-workspace-cancel]').click()
+await lab.locator('[data-workspace-cancel]').waitFor({ state: 'detached' })
+await lab.waitForTimeout(2800)
+const afterCancel = await labSession()
+report(ticks < 400 && JSON.stringify(afterCancel) === JSON.stringify(beforeCancel) && await lab.locator('[data-detect-error]').count() === 0, 'a running detection can be cancelled, without an error and without a late result')
+// Rename a room while detection runs: the new result must keep it
+await lab.locator('[data-detect]').click()
+await lab.locator('[data-workspace-cancel]').waitFor()
+await goToLab('review')
+await lab.locator('[data-room-row]').first().click()
+await lab.locator('[data-step-panel="review"]').getByLabel('Room name').fill('Attic')
+await lab.locator('[data-step-panel="review"]').getByLabel('Room name').press('Enter')
+await lab.locator('[data-workspace-cancel]').waitFor({ state: 'detached', timeout: 10000 })
+report((await labSession()).names.includes('Attic'), 'a room renamed while detection runs keeps its name in the new result')
+await goToLab('detect')
+const steady = await labSession()
+await lab.locator('[data-detect]').click()
+await lab.locator('[data-detect-cancel]').waitFor()
+await goToLab('scale')
+await lab.locator('#reference-width').fill('16 m')
+await lab.locator('#reference-width').press('Enter')
+await goToLab('detect')
+await lab.locator('[data-detect-error]').waitFor({ timeout: 10000 })
+const afterScale = await labSession()
+report(afterScale.rooms.length === steady.rooms.length && afterScale.history === steady.history && await lab.locator('[data-outdated="scale"]').isVisible(), 'a result for another scale is dropped and the reason is shown')
+workerMode = 'blocked'
+await lab.locator('[data-detect]').click()
+await lab.locator('[data-outdated="scale"]').waitFor({ state: 'detached', timeout: 15000 })
+const startsWhenBlocked = workerStarts
+await lab.locator('[data-detect]').click()
+await lab.waitForTimeout(1500)
+report((await labSession()).rooms.length === steady.rooms.length && (await labSession()).names.includes('Attic') && workerStarts === startsWhenBlocked, 'without the background file detection still works on the page')
+workerMode = 'normal'
+
+// A photo taken at an angle: a known plan seen by a simulated camera
+await goToLab('image')
+const photo = await lab.evaluate(async source => {
+  const sample = new Function(`return ${source}`)()('detailed', 0)
+  const image = await import('/src/model/floorPlanImage.ts')
+  const projection = await import('/src/model/floorPlanProjection.ts')
+  const width = 1600, height = 1200, focal = .8, pitch = -.6, yaw = .25
+  // The sheet is 4:3; its corners as the camera sees them, normalized to the photo
+  const see = (x, y) => {
+    const x1 = x * Math.cos(yaw), z1 = -x * Math.sin(yaw)
+    const depth = y * Math.sin(pitch) + z1 * Math.cos(pitch) + 3.4
+    return { x: .5 + focal * x1 / depth, y: .5 + focal * (y * Math.cos(pitch) - z1 * Math.sin(pitch)) / depth * width / height }
+  }
+  const sheet = [see(-4 / 3, -1), see(4 / 3, -1), see(4 / 3, 1), see(-4 / 3, 1)]
+  const toPhoto = projection.squareToCorners(sheet)
+  const drawn = image.renderImage(sample.canvas, projection.invert(toPhoto), width, height)
+  // Outer wall corners of the plan on the sheet, in the photo
+  const outer = [[112, 132], [1088, 132], [1088, 788], [112, 788]].map(([x, y]) => projection.project(toPhoto, { x: x / 1200, y: y / 900 }))
+  return { png: drawn.toDataURL('image/png').split(',')[1], outer, ratio: (1088 - 112) / (788 - 132) }
+}, drawSample.toString())
+await lab.getByLabel('Upload reference image').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from(photo.png, 'base64') })
+await lab.locator('[data-replace-confirm]').click()
+await lab.locator('[data-reference-plan] [data-guide-step="scale"][data-state="todo"]').waitFor()
+await lab.locator('[data-image-angle]').fill('3')
+report(await lab.locator('[data-image-mode="corners"]').isDisabled(), 'changes that are not applied are never mixed with the corners')
+await lab.locator('[data-image-angle]').fill('0')
+await lab.locator('[data-image-mode="corners"]').click()
+await lab.locator('[data-corner-overlay]').waitFor()
+await lab.waitForTimeout(250)
+const dragCorner = async (index, x, y) => {
+  const area = await lab.locator('[data-corner-overlay]').boundingBox()
+  const handle = await lab.locator(`[data-photo-corner="${index}"] circle`).last().boundingBox()
+  await lab.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+  await lab.mouse.down()
+  await lab.mouse.move(area.x + area.width * x, area.y + area.height * y, { steps: 4 })
+  const magnified = await lab.locator('[data-plan-loupe]').isVisible()
+  await lab.mouse.up()
+  return magnified
+}
+await dragCorner(0, .95, .95)
+report(await lab.locator('[data-corners-invalid]').isVisible() && await lab.locator('[data-photo-straighten]').isDisabled(), 'crossed corners are refused with a reason')
+let magnified = true
+for (const [index, corner] of photo.outer.entries()) magnified = await dragCorner(index, corner.x, corner.y) && magnified
+await goToLab('scale')
+await goToLab('image')
+await lab.locator('[data-corner-overlay]').waitFor()
+report(magnified && await lab.locator('[data-corner-overlay]').getAttribute('data-valid') === 'true', 'corners are placed with the magnifier and survive looking at another step')
+const cornerX = () => lab.locator('[data-photo-corner="0"] circle').last().getAttribute('cx').then(Number)
+const cornerBefore = await cornerX()
+await lab.locator('[data-photo-corner="0"]').focus()
+await lab.keyboard.press('ArrowRight')
+const cornerStep = await cornerX() - cornerBefore
+await lab.keyboard.press('ArrowLeft')
+report(Math.abs(cornerStep - 1000 / 1600) < 1e-6 && Math.abs(await cornerX() - cornerBefore) < 1e-6, 'arrow keys move a corner by one image pixel')
+await lab.waitForTimeout(150)
+await lab.screenshot({ path: 'shots/floor-plan-corners.png' })
+const straightenStart = Date.now()
+await lab.locator('[data-photo-straighten]').click()
+await lab.locator('[data-image-reset]').waitFor()
+const straightenTime = Date.now() - straightenStart
+const straightPlan = await lab.evaluate(() => {
+  const plan = Object.values(window.__homescape.floorPlan().plans)[0]
+  return { aspect: plan.aspect, width: plan.image.width, height: plan.image.height, source: plan.scaleSource }
+})
+// The margin is the same share on all sides, so the proportions of the image are those of the plan
+report(Math.abs(straightPlan.aspect / photo.ratio - 1) < .03 && Math.abs(straightPlan.width / straightPlan.height / straightPlan.aspect - 1) < .01 && straightPlan.width <= 2048 && straightPlan.source === 'none', `an angled photo is straightened with its real proportions (${(Math.abs(straightPlan.aspect / photo.ratio - 1) * 100).toFixed(1)}% off, ${straightenTime} ms)`)
+await lab.waitForTimeout(300)
+await lab.screenshot({ path: 'shots/floor-plan-straightened.png' })
+await lab.locator('[data-image-next]').click()
+// 15 m for the 1200 px sheet: the outer walls are 12.2 m apart and take 1 / 1.3 of the image
+await lab.locator('#reference-width').fill(`${(976 / 80 * 1.3).toFixed(3)} m`)
+await lab.locator('#reference-width').press('Enter')
+await lab.locator('[data-continue-detect]').click()
+await lab.locator('[data-detect]').click()
+await lab.locator('[data-type-choices]').waitFor()
+await lab.locator('[data-type-choice]').first().click()
+const photoRooms = (await labSession()).rooms
+const expected = [[120, 140, 560, 480], [560, 140, 1080, 440], [120, 480, 400, 780], [400, 480, 560, 780], [560, 440, 820, 780], [820, 440, 1080, 780]].map(([x0, y0, x1, y1]) => {
+  const px = x => ((x - 112) / 976 + .15) / 1.3, py = y => ((y - 132) / 656 + .15) / 1.3
+  return { x: px((x0 + x1) / 2), y: py((y0 + y1) / 2), width: px(x1 - 6) - px(x0 + 6), height: py(y1 - 6) - py(y0 + 6) }
+})
+report(sampleAccuracy(expected, photoRooms) === 1, `rooms are detected in their places on the straightened photo (${photoRooms.length} rooms)`)
+await goToLab('scale')
+await lab.locator('[data-calibration-overlay]').waitFor()
+const line0 = await lab.locator('[data-calibration-overlay]').boundingBox()
+await lab.mouse.move(line0.x + line0.width * .2, line0.y + line0.height * .3)
+await lab.mouse.down()
+await lab.mouse.move(line0.x + line0.width * .8, line0.y + line0.height * .3, { steps: 4 })
+await lab.mouse.up()
+await lab.locator('[data-calibration-row="1"] input').fill('9 m')
+await lab.getByRole('button', { name: 'Apply scale' }).click()
+await goToLab('image')
+await lab.locator('[data-image-reset]').click()
+await lab.locator('[data-image-reset]').waitFor({ state: 'detached' })
+const resetPlan = await lab.evaluate(() => {
+  const plan = Object.values(window.__homescape.floorPlan().plans)[0]
+  return { same: plan.image === plan.source, source: plan.scaleSource, lines: plan.measurements.length, finite: plan.measurements.every(line => [line.a.x, line.a.y, line.b.x, line.b.y].every(value => value > -1 && value < 2)) }
+})
+report(resetPlan.same && resetPlan.source === 'none' && resetPlan.lines === 1 && resetPlan.finite, 'going back to the photo keeps the measured line in place and asks for the scale again')
+await lab.locator('[data-image-next]').click()
+await lab.locator('[data-calibration-status="single"]').waitFor()
+report(true, 'the Scale step opens with the kept measurement, ready to apply')
+report(!labErrors.length, `no page errors ${labErrors.join('; ')}`)
+await studio.close()
 
 // Drafts: saved in the browser, and never at the cost of data that is already there
 const context = await browser.newContext({ locale: 'en-GB', acceptDownloads: true })
@@ -980,7 +1336,7 @@ report(newer && untouched.rev === 'newer-version' && untouched.v === 99, 'a draf
 await tabE.locator('[data-draft-keep]').click()
 await draftState(tabE, 'saved')
 const replaced = await records(tabE)
-report(replaced.find(record => record.key === draftKey).v === 1 && replaced.some(record => record.key.startsWith('kept:') && record.v === 99), 'replacing it is a choice, and it stays as a copy')
+report(replaced.find(record => record.key === draftKey).v === 2 && replaced.some(record => record.key.startsWith('kept:') && record.v === 99), 'replacing it is a choice, and it stays as a copy')
 await tabE.close()
 const tabF = await context.newPage()
 await tabF.addInitScript(() => { indexedDB.open = () => { throw new Error('storage is off') } })

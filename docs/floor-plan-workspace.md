@@ -6,19 +6,19 @@ The 2D workspace is a presentation layer over the existing reference-image detec
 
 `ui/ReferencePlanControls.tsx` leads through four steps (`model/floorPlanGuide.ts`): **Image**, **Scale**, **Detect** and **Review**. The current step and whether its large surface is open are part of the plan (`step`, `open`). The side panel shows the current step's controls only. A step is blocked only while something it needs is missing (a scale, detected rooms). Going back loses nothing: lines and image changes that are not applied yet are kept in `scaleDraft` and `imageDraft`, and steps affected by a change are marked.
 
-1. **Image** (`ui/ReferenceImageEditor.tsx`): crop, quarter turns and straightening by up to 45 degrees. A floor that already has rooms or items is reported here, with "Use a new floor" (`moveToFloor`). Where the image lies under the 3D plan is under Alignment, in quarter turns only, since rooms are generated at right angles.
+1. **Image** (`ui/ReferenceImageEditor.tsx`): crop, quarter turns and straightening by up to 45 degrees, or four corners for a photo taken at an angle (`ui/PhotoCorners.tsx`). A floor that already has rooms or items is reported here, with "Use a new floor" (`moveToFloor`). Where the image lies under the 3D plan is under Alignment, in quarter turns only, since rooms are generated at right angles.
 2. **Scale**: see below.
-3. **Detect** (`ui/FloorPlanDetectStep.tsx`): the plan type, three simple adjustments (`tuneWalls`, `tuneGaps`, `tuneFurniture`: a few steps around the type's own values) and every setting under Advanced. Changing any of them only marks the result.
+3. **Detect** (`ui/FloorPlanDetectStep.tsx`): the plan type (automatic at first), the wall color, three simple adjustments (`tuneWalls`, `tuneGaps`, `tuneFurniture`: a few steps around the type's own values) and every setting under Advanced. Changing any of them only marks the result.
 4. **Review** (`ui/FloorPlanReviewStep.tsx`): `reviewTasks` lists unclear rooms, rejected openings, left out regions and unnamed rooms; an entry zooms to its place. Rooms are renamed, classified, merged and excluded on the plan (`ui/FloorPlanRoomActions.tsx`, next to the selected room on wide screens) or in the panel. Excluded rooms can be brought back.
 
 ## State ownership
 
 - `model/referencePlan.ts` owns the images, their placement, the scale (`scaleSource`, measured lines) and the guide step.
-- `model/floorPlanImage.ts` owns image changes, `model/floorPlanAffine.ts` the maps they use.
+- `model/floorPlanImage.ts` owns image changes, `model/floorPlanProjection.ts` the maps they use.
 - `model/floorPlanCalibration.ts` owns the scale math and `applyReferenceScale`, the only way to change a reference's scale.
 - `model/floorPlanEditor.ts` owns the correction sessions, one per home and floor: rooms, exclusions, mask, painted edits, undo steps, tools and generation options. The UI reads and writes this store directly and keeps no second copy.
 - `model/floorPlanGuide.ts` holds the pure changes of a session (`withDetection`, `remembered`, `undone`) and what is outdated.
-- `model/floorPlanRegions.ts` compares and moves detected regions; `model/floorPlanDetection.ts` detects them; `model/floorPlanImport.ts` turns them into native rooms and items.
+- `model/floorPlanRegions.ts` compares and moves detected regions; `model/floorPlanDetection.ts` detects them (`detectPixels`, without any browser function), `model/floorPlanDetector.ts` runs that in the background, `model/floorPlanPolarity.ts` handles light walls and `model/floorPlanAuto.ts` ranks results; `model/floorPlanImport.ts` turns them into native rooms and items.
 - `model/floorPlanProject.ts` is the saved format, `model/floorPlanDrafts.ts` the browser storage.
 - `model/units.ts` owns the meters or feet setting, and the display and reading of lengths.
 - `ui/FloorPlanDetection.tsx` runs detection and shows the surfaces of the last two steps. `ui/FloorPlanWorkspace.tsx`, `ui/ScaleCalibration.tsx` and `ui/ReferenceImageEditor.tsx` are the large surfaces; they share pan, zoom and pinch (`ui/useFloorPlanViewport.ts`).
@@ -32,6 +32,32 @@ Tests read this state through `window.__homescape.floorPlan()`. They never impor
 ## Image changes
 
 The uploaded image (`source`) never changes. The working `image` is always drawn from it through one map, `toSource`, so repeated changes lose no quality and "Go back to the whole uploaded image" is exact. Measured lines, painted edits and unapplied lines move through the same map. Points outside a crop are kept, so resetting the crop brings them back, and the detector draws such strokes in their true direction. Rooms are moved on a 1000 x 1000 grid (`remapRooms`), with merged pieces kept apart. Sizes in metres do not change. Undo steps hold masks of the old image, so they are cleared, and the mask is removed: rooms must be detected again before a plan can be generated. `revision` counts image changes, and a detection that was started on another revision is dropped.
+
+### Photos taken at an angle
+
+`toSource` is a projection (`floorPlanProjection.ts`, 3 x 3), so crops, turns and straightened photos combine, and everything above applies to all of them.
+
+- **Corners:** `validCorners` accepts four corners in order around a convex shape that is not too small. The result keeps up to 15% around them, so dimensions written outside the walls stay usable. `cornerDraft` keeps corners that are not applied. Corners and unapplied crops are never mixed.
+- **Proportions:** `rectangleAspect` finds them from the perspective (Zhang and He), relative to the middle of the uploaded photo. Average side lengths would be far off for a low angle. When the corners do not show the focal length (a photo tilted in one direction only), a usual phone camera is assumed. It stays an estimate: two measurements in the Scale step correct the rest. A photo that was cropped before the upload, lens distortion and paper that is not flat are not corrected.
+- **Scale:** straightening, and undoing it, changes sizes differently in every place, so `scaleSource` becomes 'none'. Measured lines move along, and the Scale step opens with them.
+- **Horizon:** where the depth of a projection is zero or negative, a point has no image. Always check `depthAt` before `project`, or use `projectLine`: it cuts strokes there, and measured lines that would be cut are dropped. Views that reach the horizon, or whose corners differ more than 8 times in depth, are refused, also when a project is opened.
+- **Drawing:** a canvas cannot draw perspective, so `renderImage` looks every pixel up. Areas the image does not cover are white, or the background color for light on dark plans, where white would look like a thick wall.
+
+## Detection in the background
+
+`detectRooms` (`floorPlanDetector.ts`) reads the pixels and runs `detectPixels` in a worker (`floorPlanWorker.ts`), one worker per call. Stopping the worker is also how a detection is cancelled (the Cancel buttons, or leaving the floor). When a worker cannot start, the same code runs on the page for the rest of the session; a detection that fails in a worker is an error and is not repeated. Keep `floorPlanDetection.ts`, `floorPlanPolarity.ts` and `floorPlanAuto.ts` free of browser functions in the code a worker runs, and import only types from modules that need the page.
+
+The page stays usable meanwhile, so a result is only used when the image (`id`, `revision`) and the scale are still those it was made from. Otherwise it is dropped and the panel says so. Room edits made meanwhile are kept, since they are carried over when the result arrives. Undo and painting wait for the detection.
+
+## Wall color
+
+The detector looks for dark walls. `analyzeBackground` recognizes light lines on a dark background: one flat dark color over at least 40% of the image, with clearly lighter lines. A dark floor in a photo has many shades and a plan with dark walls has a light background, so neither counts. `darkOnLight` then turns such an image into dark lines on white, so every setting means the same for both. `DetectionOptions.wallColor` overrides this. It describes the image, so it stays when the plan type changes.
+
+## Automatic plan type
+
+New plans start with it (`autoType`). Every type is tried on the full image with the painted corrections. `measureDetection` measures each result in the worker and `rankDetections` offers up to three that really differ (`sameResult`). Choosing one takes over exactly what was shown, with its settings. The choices replace the settings, and the large surface shows the one that is pointed at, read-only. They are only offered for the image, scale, wall color and painted corrections they were made from.
+
+The score looks at how complete the outline is, how much of it is rooms and walls, whether the walls are connected, how rectangular the rooms are and how many regions are tiny. One region that takes most of the plan beside several others is usually a page frame. More than four rooms earn nothing extra, because noise makes the most rooms. Types that agree get a small bonus that only decides between similar scores. No score can know which result is right, so the user always chooses. `tools/floor-plan-samples.mjs` draws 18 plans with known rooms (9 styles) to check all this. They are drawings: add real scans when some can be shared, and compare the ranking again before changing a weight.
 
 ## Detecting again
 
@@ -52,7 +78,7 @@ A floor plan is saved in the browser (IndexedDB `homescape-floor-plans`, one dra
 - Nothing is written to a floor's draft before that draft was read. A failed read is not "no draft".
 - Data that cannot be read, or that comes from a newer version, is never overwritten on its own. New work is not saved until the user chooses to replace it, and the old draft then stays as a copy.
 - Each save checks, in the same transaction, that the stored version (`rev`) is the one this tab knows. Otherwise the user chooses between the two versions, and the other one stays as a copy.
-- Data is checked with `readProject` before it is saved too, so nothing is stored that could not be opened again. When you add a field, give it a range that covers every value the app can produce. To change the format, raise `PROJECT_VERSION` and convert older versions when reading.
+- Data is checked with `readProject` before it is saved too, so nothing is stored that could not be opened again. When you add a field, give it a range that covers every value the app can produce. To change the format, raise `PROJECT_VERSION` and convert older versions when reading. Version 2 stores `toSource` as a projection; version 1 (six numbers) is converted when it is opened and saved as version 2 with the next change.
 - A draft is deleted only when its reference is removed (two clicks). A plan that moves to another floor is stored there before its old draft is deleted. Drafts of removed floors and kept copies are under "Other saved drafts".
 
 Everything that is read back is untrusted: a project file can come from anyone. Every field is checked for type and range, region paths may only contain the detector's own rectangles with a bounded total area, and images must be embedded PNGs whose header size is checked before decoding. The mask is used as an image address, so any other address is refused and opening a file never loads anything from elsewhere.

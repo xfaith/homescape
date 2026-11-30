@@ -1,10 +1,10 @@
 import { t } from '@/i18n'
-import { IDENTITY, invertAffine, isIdentity, type Affine } from './floorPlanAffine'
 import type { Point2 } from './floorPlanCoordinates'
 import { DETECTION_PRESETS, type BoundaryEdit, type BoundaryTool, type DetectedRoom, type DetectedSpaceType, type DetectionOptions, type DetectionPreset } from './floorPlanDetection'
 import { createFloorPlanEditorSession, type FloorPlanEditorSession, type ReferenceScale } from './floorPlanEditor'
 import { GUIDE_STEPS } from './floorPlanGuide'
 import { MIN_CROP, renderImage } from './floorPlanImage'
+import { affine, depthAt, IDENTITY, invert, isIdentity, UNIT_CORNERS, type Corners, type Projection } from './floorPlanProjection'
 import { regionRuns } from './floorPlanRegions'
 import { uid } from './ids'
 import { decodeReference, imageHeaderSize, MAX_REFERENCE_WIDTH, MAX_TEXTURE_SIZE, MIN_REFERENCE_WIDTH, type ImageAdjustment, type ReferencePlan, type ScaleMeasurement, type ScaleSource } from './referencePlan'
@@ -15,7 +15,8 @@ import { decodeReference, imageHeaderSize, MAX_REFERENCE_WIDTH, MAX_TEXTURE_SIZE
  * from anyone, and a draft can be from another version. Undo steps are not part of it.
  */
 
-export const PROJECT_VERSION = 1
+/** 1: `toSource` as six affine numbers. 2: as a projection (photos taken at an angle), corners, wall color, automatic type. */
+export const PROJECT_VERSION = 2
 const APP = 'homescape-floor-plan'
 const MAX_FILE = 80 * 1024 * 1024
 const MAX_SOURCE = 40 * 1024 * 1024
@@ -31,7 +32,7 @@ const FAR = 1000
 const MAX_ASPECT = 20_000
 const PNG_PREFIX = 'data:image/png;base64,'
 
-export type PlanData = Pick<ReferencePlan, 'name' | 'aspect' | 'width' | 'scaleSource' | 'measurements' | 'step' | 'scaleDraft' | 'imageDraft' | 'x' | 'z' | 'rotation' | 'opacity' | 'toSource'> & { imageWidth: number; imageHeight: number }
+export type PlanData = Pick<ReferencePlan, 'name' | 'aspect' | 'width' | 'scaleSource' | 'measurements' | 'step' | 'scaleDraft' | 'imageDraft' | 'cornerDraft' | 'x' | 'z' | 'rotation' | 'opacity' | 'toSource'> & { imageWidth: number; imageHeight: number }
 export type SessionData = Omit<FloorPlanEditorSession, 'history' | 'selectedRoom' | 'tool'>
 
 export interface ProjectData {
@@ -52,7 +53,7 @@ export class ProjectError extends Error {
 
 /** Plain data to store, already checked: nothing is ever saved that could not be opened again */
 export function projectData(plan: ReferencePlan, session: FloorPlanEditorSession | undefined): ProjectData {
-  const { name, aspect, width, scaleSource, measurements, step, scaleDraft, imageDraft, x, z, rotation, opacity, toSource } = plan
+  const { name, aspect, width, scaleSource, measurements, step, scaleDraft, imageDraft, cornerDraft, x, z, rotation, opacity, toSource } = plan
   let saved: SessionData | null = null
   if (session) {
     const { history: _history, selectedRoom: _selected, tool: _tool, ...rest } = session
@@ -61,7 +62,7 @@ export function projectData(plan: ReferencePlan, session: FloorPlanEditorSession
   return readProject({
     app: APP,
     v: PROJECT_VERSION,
-    plan: { name: name.slice(0, 300), aspect, width, scaleSource, measurements, step, scaleDraft, imageDraft, x, z, rotation, opacity, toSource, imageWidth: plan.image.width, imageHeight: plan.image.height },
+    plan: { name: name.slice(0, 300), aspect, width, scaleSource, measurements, step, scaleDraft, imageDraft, cornerDraft, x, z, rotation, opacity, toSource, imageWidth: plan.image.width, imageHeight: plan.image.height },
     session: saved,
   })
 }
@@ -113,6 +114,7 @@ function readOptions(value: unknown): DetectionOptions {
   const options = {} as DetectionOptions
   for (const [key, [min, max]] of Object.entries(OPTION_RANGES)) options[key as keyof typeof OPTION_RANGES] = number(raw[key], min, max)
   for (const key of OPTION_FLAGS) if (raw[key] !== undefined) options[key] = flag(raw[key])
+  if (raw.wallColor !== undefined) options.wallColor = oneOf(raw.wallColor, ['dark', 'light'] as const)
   return options
 }
 
@@ -175,6 +177,8 @@ function readSession(value: unknown): SessionData {
   if (rooms && new Set(rooms.map(room => room.id)).size !== rooms.length) return fail()
   return {
     preset: oneOf(raw.preset, PRESETS),
+    // Version 1 always had a type chosen by the user
+    autoType: raw.autoType === undefined ? false : flag(raw.autoType),
     options: readOptions(raw.options),
     activeOptions: optional(raw.activeOptions, readOptions),
     rooms,
@@ -197,11 +201,22 @@ function readSession(value: unknown): SessionData {
   }
 }
 
-function readPlan(value: unknown): PlanData {
+const readCorners = (value: unknown): Corners => {
+  const corners = list(value, 4, readPoint)
+  return corners.length === 4 ? corners as Corners : fail()
+}
+
+/** Six numbers in version 1 (in the order of canvas transforms), nine since version 2. The whole view must be in front of the horizon. */
+function readView(value: unknown, version: number): Projection {
+  const numbers = list(value, 9, entry => number(entry, -FAR, FAR))
+  if (numbers.length !== (version === 1 ? 6 : 9)) return fail()
+  const view = version === 1 ? affine(...numbers as [number, number, number, number, number, number]) : numbers as Projection
+  return invert(view) && UNIT_CORNERS.every(corner => depthAt(view, corner) > 1e-9) ? view : fail()
+}
+
+function readPlan(value: unknown, version: number): PlanData {
   const raw = object(value)
-  const matrix = list(raw.toSource, 6, entry => number(entry, -FAR, FAR))
-  const toSource = matrix.length === 6 ? matrix as unknown as Affine : fail()
-  if (!invertAffine(toSource)) return fail()
+  const toSource = readView(raw.toSource, version)
   return {
     name: text(raw.name, 300),
     aspect: number(raw.aspect, 1 / MAX_ASPECT, MAX_ASPECT),
@@ -210,6 +225,7 @@ function readPlan(value: unknown): PlanData {
     measurements: list(raw.measurements, 5, readLine),
     scaleDraft: optional(raw.scaleDraft, entry => list(entry, 5, readLine)),
     imageDraft: optional(raw.imageDraft, readAdjustment),
+    cornerDraft: optional(raw.cornerDraft, readCorners),
     step: oneOf(raw.step, GUIDE_STEPS),
     x: number(raw.x, -1e6, 1e6),
     z: number(raw.z, -1e6, 1e6),
@@ -226,8 +242,9 @@ export function readProject(value: unknown): ProjectData {
   const raw = object(value)
   if (raw.app !== APP || typeof raw.v !== 'number') return fail()
   if (raw.v > PROJECT_VERSION) throw new ProjectError('newer')
-  if (raw.v !== PROJECT_VERSION) return fail()
-  return { app: APP, v: PROJECT_VERSION, plan: readPlan(raw.plan), session: optional(raw.session, readSession) }
+  if (raw.v !== 1 && raw.v !== PROJECT_VERSION) return fail()
+  // Older data is read as the current version and saved as such with the next change
+  return { app: APP, v: PROJECT_VERSION, plan: readPlan(raw.plan, raw.v), session: optional(raw.session, readSession) }
 }
 
 export interface OpenedProject {

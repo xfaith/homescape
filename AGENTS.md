@@ -15,6 +15,7 @@
 ## Floor-plan architecture
 
 - Reference images and correction sessions are keyed by home and level and saved as drafts in the browser (IndexedDB). Never relax the data safety rules in `docs/floor-plan-workspace.md`: no write before a successful read, never overwrite unreadable, newer or another tab's data, and check everything that is read back.
+- Detection runs in a worker: no browser functions in the code it uses. Check the image revision and the scale before using a result.
 - Detecting again must keep the user's corrections, be one undo step and replace nothing until it succeeded.
 - Keep detection in `model/floorPlanDetection.ts`, native layout conversion in `model/floorPlanImport.ts`, and presentation in `ui/`.
 - Keep generated-door edits and pre-generation validation in `model/floorPlanReview.ts`; UI controls must not duplicate native placement rules.

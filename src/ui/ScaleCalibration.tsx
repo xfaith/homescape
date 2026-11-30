@@ -10,13 +10,11 @@ import { formatLength, useUnits, type Units } from '@/model/units'
 import { useNight } from '@/scene/useNight'
 import { GuideSteps } from './FloorPlanGuide'
 import { LengthField, UnitPicker } from './LengthField'
+import { PlanLoupe } from './PlanLoupe'
 import { BOARD_WIDTH, isField, normalizedPoint, useFloorPlanViewport } from './useFloorPlanViewport'
 
 /** One color per line, shared by the plan and the list */
 const COLORS = ['#4f46e5', '#db2777', '#0891b2', '#ea580c', '#16a34a']
-/** Magnifier: outer size and border (px) */
-const LOUPE = 136
-const LOUPE_BORDER = 4
 
 export type ScalePatch = Pick<ReferencePlan, 'width' | 'measurements'> & Partial<Pick<ReferencePlan, 'image' | 'aspect'>>
 
@@ -230,10 +228,6 @@ export function ScaleCalibration({ sessionKey, plan, image, onApply, onCancel }:
   const xy = (point: Point2) => ({ x: point.x * BOARD_WIDTH, y: point.y * boardHeight })
   const focusedLine = focused && lines.find(line => line.id === focused.id)
   const loupe = cursor ?? (focused && focusedLine ? focusedLine[focused.end] : null)
-  const loupeScale = Math.min(16, Math.max(2, transform.scale * 4))
-  const loupeCenter = LOUPE / 2 - LOUPE_BORDER
-  // On the side away from the point, so it never covers what is being measured
-  const loupeRight = loupe !== null && transform.x + loupe.x * BOARD_WIDTH * transform.scale < size.width / 2
   const nextColor = COLORS[lines.length % COLORS.length]
   const iconButton = 'grid h-10 w-10 place-items-center rounded-lg border border-line bg-surface'
 
@@ -290,14 +284,7 @@ export function ScaleCalibration({ sessionKey, plan, image, onApply, onCancel }:
               </g>}
             </svg>
           </div>
-          {loupe && <div data-calibration-loupe aria-hidden="true" className={`pointer-events-none absolute top-3 overflow-hidden rounded-full border-card bg-white shadow-xl ${loupeRight ? 'right-3' : 'left-3'}`} style={{ width: LOUPE, height: LOUPE, borderWidth: LOUPE_BORDER }}>
-            <img src={image} alt="" draggable={false} className="absolute left-0 top-0 max-w-none" style={{
-              width: BOARD_WIDTH, height: boardHeight, transformOrigin: 'top left',
-              transform: `translate(${loupeCenter - xy(loupe).x * loupeScale}px, ${loupeCenter - xy(loupe).y * loupeScale}px) scale(${loupeScale})`,
-            }} />
-            <i className="absolute left-1/2 top-0 h-full w-px -translate-x-1/2 bg-red-500/80" />
-            <i className="absolute left-0 top-1/2 h-px w-full -translate-y-1/2 bg-red-500/80" />
-          </div>}
+          {loupe && <PlanLoupe image={image} point={loupe} boardHeight={boardHeight} transform={transform} viewWidth={size.width} />}
           <p className="pointer-events-none absolute bottom-3 left-1/2 hidden w-max max-w-[90%] -translate-x-1/2 rounded-full bg-card/90 px-4 py-2 text-center text-xs text-ink-2 shadow lg:block">
             {drawing ? t('Click both ends or drag · Shift keeps the line straight · wheel to zoom') : t('Drag an end to adjust it · arrow keys move it one pixel (Shift: ten)')}
           </p>
