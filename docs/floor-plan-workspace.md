@@ -43,6 +43,18 @@ The uploaded image (`source`) never changes. The working `image` is always drawn
 - **Horizon:** where the depth of a projection is zero or negative, a point has no image. Always check `depthAt` before `project`, or use `projectLine`: it cuts strokes there, and measured lines that would be cut are dropped. Views that reach the horizon, or whose corners differ more than 8 times in depth, are refused, also when a project is opened.
 - **Drawing:** a canvas cannot draw perspective, so `renderImage` looks every pixel up. Areas the image does not cover are white, or the background color for light on dark plans, where white would look like a thick wall.
 
+## Correcting guesses
+
+The detector first closes gaps in walls and guesses whether each one is a window, a doorway or only a break. `floorPlanCleanup.ts` then looks at what lies on both sides:
+
+1. `absorbLeftovers`: a piece that is too small for a room goes back to the room it was cut from when only guesses separate them (the edge of a bathtub, shower or wardrobe). Otherwise it would be a hole in the plan. Pieces behind a drawn wall or a painted correction stay apart, and so do pieces of at least 0.8 m² behind a door: they can be small rooms.
+2. `dropDoorsAlongWalls`: a door cuts through a wall, so an opening with a solid wall running along it is no door (a TV panel, the edge of a wardrobe). Not for windows: their drawn frames can be as deep as a thin wall.
+3. `interiorWindowsToDoors`: a window as wide as a door between two rooms is a door. Wider ones can be glass walls and stay. Each gap is checked for a wall along it by itself.
+
+Painted corrections (`manual`) are never changed.
+
+These rules come from six real plans, one per plan type, that cannot be part of the repository. Their rooms, doors and windows were marked by hand and compared with the first choice of the automatic type. Correct rooms (at least 75% overlap) went from 38 to 40 of 42. In generated plans, openings in wrong places went from 18 to none, with 33 instead of 35 of 40 doors and the same 25 of 33 windows in their places. The sharpest limits of what is left: furniture drawn against walls, windows in thick or stepped outer walls, and a wrong scale (8% off lowers the average overlap clearly). Two changes were tried and dropped because they did not help: searching farther for the wall of an opening in a thick wall, and accepting narrower doors (one more real door, four more wrong ones). Measure on real plans before changing a limit, rooms and the generated plan both: many openings that look wrong in the mask are refused by the placement rules anyway.
+
 ## Detection in the background
 
 `detectRooms` (`floorPlanDetector.ts`) reads the pixels and runs `detectPixels` in a worker (`floorPlanWorker.ts`), one worker per call. Stopping the worker is also how a detection is cancelled (the Cancel buttons, or leaving the floor). When a worker cannot start, the same code runs on the page for the rest of the session; a detection that fails in a worker is an error and is not repeated. Keep `floorPlanDetection.ts`, `floorPlanPolarity.ts` and `floorPlanAuto.ts` free of browser functions in the code a worker runs, and import only types from modules that need the page.
@@ -57,7 +69,7 @@ The detector looks for dark walls. `analyzeBackground` recognizes light lines on
 
 New plans start with it (`autoType`). Every type is tried on the full image with the painted corrections. `measureDetection` measures each result in the worker and `rankDetections` offers up to three that really differ (`sameResult`). Choosing one takes over exactly what was shown, with its settings. The choices replace the settings, and the large surface shows the one that is pointed at, read-only. They are only offered for the image, scale, wall color and painted corrections they were made from.
 
-The score looks at how complete the outline is, how much of it is rooms and walls, whether the walls are connected, how rectangular the rooms are and how many regions are tiny. One region that takes most of the plan beside several others is usually a page frame. More than four rooms earn nothing extra, because noise makes the most rooms. Types that agree get a small bonus that only decides between similar scores. No score can know which result is right, so the user always chooses. `tools/floor-plan-samples.mjs` draws 18 plans with known rooms (9 styles) to check all this. They are drawings: add real scans when some can be shared, and compare the ranking again before changing a weight.
+The score looks at how complete the outline is, how much of it is rooms and walls, whether the walls are connected, how rectangular the rooms are, how many regions are tiny and how many rooms have a door. A region that goes around all others is the frame of the page; a large room of an open plan is not. Results that score below 70% of the best one are not offered. More than four rooms earn nothing extra, because noise makes the most rooms. Types that agree get a small bonus that only decides between similar scores. No score can know which result is right, so the user always chooses. `tools/floor-plan-samples.mjs` draws 18 plans with known rooms (9 styles) to check all this. They are drawings: add real scans when some can be shared, and compare the ranking again before changing a weight.
 
 ## Detecting again
 

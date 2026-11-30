@@ -26,6 +26,7 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   const projection = await import('/src/model/floorPlanProjection.ts')
   const polarity = await import('/src/model/floorPlanPolarity.ts')
   const auto = await import('/src/model/floorPlanAuto.ts')
+  const cleanup = await import('/src/model/floorPlanCleanup.ts')
   const detector = await import('/src/model/floorPlanDetector.ts')
   const imageModel = await import('/src/model/floorPlanImage.ts')
   const regions = await import('/src/model/floorPlanRegions.ts')
@@ -391,6 +392,82 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   check(nearColor(bluePaper, 3, 3, [29, 78, 216]) && nearColor(whitePaper, 3, 3, [255, 255, 255]), 'the corners of a straightened image get the color of its background')
   const pair1 = { rooms: [box(1, 0, 0, 300, 300), box(2, 400, 0, 300, 300)] }
   check(auto.sameResult(pair1, { rooms: [box(1, 405, 0, 295, 300), box(2, 0, 5, 300, 290)] }) && !auto.sameResult(pair1, { rooms: [box(1, 0, 0, 700, 300)] }) && !auto.sameResult(pair1, { rooms: [box(1, 0, 0, 300, 300), box(2, 400, 500, 300, 300)] }) && auto.rankDetections([]).length === 0, 'results that only differ by a few pixels count as one choice')
+
+  // Guesses are corrected by what lies on both sides of them. A small drawing at 2 cm per pixel: one outer wall, and
+  // whatever each case adds. `fill(list, x0, y0, x1, y1)` marks cells in one of the layers.
+  const isPlanRoom = (area, w, h) => area * .0004 >= 1.5 && w * .02 >= .6 && h * .02 >= .6 && area / (w * h) >= .45
+  const guessCase = (build, steps) => {
+    const width = 300, height = 200, layer = () => new Uint8Array(width * height)
+    const pixels = { width, height, metersPerPixel: .02, barrier: layer(), structural: layer(), windows: layer(), doorways: layer(), repairs: layer(), manual: layer(), radius: 1 }
+    const fill = (name, x0, y0, x1, y1, value = 1) => {
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        pixels[name][y * width + x] = value
+        if (name !== 'barrier') pixels.barrier[y * width + x] = 1
+      }
+    }
+    const wall = (...area) => fill('structural', ...area)
+    wall(20, 20, 279, 27); wall(20, 172, 279, 179); wall(20, 20, 27, 179); wall(272, 20, 279, 179)
+    build({ fill, wall, pixels })
+    for (const step of steps) cleanup[step](pixels, isPlanRoom)
+    /** Cells that can be reached from a point, in m² */
+    const areaAt = (x, y) => {
+      const seen = new Set([y * width + x]), queue = [y * width + x]
+      for (const i of queue) for (const n of [i - 1, i + 1, i - width, i + width]) if (n >= 0 && n < width * height && !pixels.barrier[n] && !seen.has(n)) { seen.add(n); queue.push(n) }
+      return queue.length * .0004
+    }
+    const has = (name, x, y) => pixels[name][y * width + x] > 0
+    return { areaAt, has }
+  }
+  const inner = 244 * 144 * .0004
+  // A bathtub: its edge was taken for a closed gap (a window or a repair), 0.54 m from the outer wall
+  const tub = name => guessCase(({ fill }) => fill(name, 55, 28, 58, 171), ['absorbLeftovers'])
+  const tubs = [tub('windows').areaAt(40, 100), tub('repairs').areaAt(40, 100)]
+  check(tubs.every(area => Math.abs(area / inner - 1) < .01), 'a piece cut off by a guessed edge (a bathtub, a shower) goes back to its room')
+  const behindWall = guessCase(({ wall }) => wall(63, 28, 66, 60), ['absorbLeftovers'])
+  const drawnBox = guessCase(({ wall }) => { wall(28, 78, 66, 81); wall(63, 28, 66, 78) }, ['absorbLeftovers'])
+  const userBox = guessCase(({ fill }) => { fill('manual', 28, 78, 66, 81, 1); fill('manual', 63, 28, 66, 78, 1) }, ['absorbLeftovers'])
+  const userWindow = guessCase(({ fill }) => { fill('windows', 28, 78, 66, 81); fill('windows', 63, 28, 66, 78); fill('manual', 28, 78, 66, 81, 3); fill('manual', 63, 28, 66, 78, 3) }, ['absorbLeftovers'])
+  check(drawnBox.areaAt(40, 50) < .8 && userBox.areaAt(40, 50) < .8 && userWindow.areaAt(40, 50) < .8 && behindWall.areaAt(40, 50) > 10, 'a piece behind a drawn wall or the user\'s own correction stays apart')
+  const smallRoom = guessCase(({ wall, fill }) => { wall(28, 88, 81, 91); wall(78, 28, 81, 88); fill('structural', 78, 35, 81, 74, 0); fill('doorways', 78, 35, 81, 74) }, ['absorbLeftovers'])
+  const cupboard = guessCase(({ wall, fill }) => { wall(28, 58, 61, 61); wall(58, 28, 61, 58); fill('structural', 58, 30, 61, 56, 0); fill('doorways', 58, 30, 61, 56) }, ['absorbLeftovers'])
+  check(smallRoom.areaAt(50, 50) < 1.5 && smallRoom.has('doorways', 80, 50) && cupboard.areaAt(40, 40) > 10, 'a small room keeps its door, and a cupboard joins the room it opens to')
+
+  // Two rooms with a wall between them and a gap in it
+  const twoRooms = (name, from, to, more = () => {}, steps = ['dropDoorsAlongWalls', 'interiorWindowsToDoors']) => guessCase(tools => {
+    tools.wall(148, 28, 155, 171)
+    tools.fill('structural', 148, from, 155, to, 0)
+    tools.fill(name, 148, from, 155, to)
+    more(tools)
+  }, steps)
+  const doorGap = twoRooms('windows', 80, 121), glassWall = twoRooms('windows', 50, 149), painted = twoRooms('windows', 80, 121, ({ fill }) => fill('manual', 148, 80, 155, 121, 3))
+  check(doorGap.has('doorways', 151, 100) && !doorGap.has('windows', 151, 100) && glassWall.has('windows', 151, 100) && painted.has('windows', 151, 100), 'a window as wide as a door between two rooms becomes a door; glass walls and painted windows stay')
+  const outerWindow = guessCase(({ fill }) => { fill('structural', 100, 20, 141, 27, 0); fill('windows', 100, 20, 141, 27) }, ['dropDoorsAlongWalls', 'interiorWindowsToDoors'])
+  check(outerWindow.has('windows', 120, 23) && !outerWindow.has('doorways', 120, 23), 'a window to the outside stays a window, also a narrow one')
+  const realDoor = twoRooms('doorways', 80, 121)
+  // The outlines of a door: two thin lines along it
+  const outlined = twoRooms('doorways', 80, 121, ({ fill }) => { for (const x of [148, 155]) { fill('doorways', x, 80, x, 121, 0); fill('structural', x, 80, x, 121) } })
+  const panel = guessCase(({ fill }) => { fill('doorways', 30, 60, 32, 110); fill('windows', 268, 60, 270, 110) }, ['dropDoorsAlongWalls', 'interiorWindowsToDoors'])
+  check(realDoor.has('doorways', 151, 100) && outlined.has('doorways', 151, 100) && !panel.has('doorways', 31, 80) && panel.has('barrier', 31, 80) && panel.has('windows', 269, 80), 'the edge of a panel along a wall is no door; real and outlined doors stay, and so do windows')
+
+  // Ranking: a page frame goes around the plan, an open plan does not; rooms should have doors
+  const ranked = (rooms, openings = []) => {
+    const width = 200, height = 200, mask = new Uint8ClampedArray(width * height * 4)
+    for (let i = 0; i < width * height; i++) mask.set([239, 68, 68, 210], i * 4)
+    for (const [x0, y0, x1, y1] of [[0, 0, 199, 4], [0, 195, 199, 199], [0, 0, 4, 199], [195, 0, 199, 199]]) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) mask[(y * width + x) * 4 + 3] = 0
+    for (const entry of rooms) for (const [x, y, w, h] of regions.regionRuns(entry.regionPath)) for (let cy = Math.round(y / 5); cy < Math.round((y + h) / 5); cy++) for (let cx = Math.round(x / 5); cx < Math.round((x + w) / 5); cx++) mask[(cy * width + cx) * 4 + 3] = 0
+    for (const [x0, y0, x1, y1] of openings) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) mask.set([249, 115, 22, 210], (y * width + x) * 4)
+    return auto.measureDetection({ rooms, mask, width, height, widthM: 10, skippedAt: [] })
+  }
+  const openPlan = [box(1, 100, 100, 400, 200), box(2, 100, 320, 200, 200), box(3, 520, 100, 380, 800), box(4, 100, 540, 400, 360)]
+  const frame = { ...box(5, 50, 50, 900, 900), regionPath: 'M50 50h900v25h-900Z M50 925h900v25h-900Z M50 75h25v850h-25Z M925 75h25v850h-25Z' }
+  const openMeasures = ranked(openPlan), frameMeasures = ranked([...openPlan, frame])
+  check(!openMeasures.framed && frameMeasures.framed && !ranked([openPlan[0]]).framed && auto.scoreDetection(openMeasures, openMeasures.enclosed) > auto.scoreDetection({ ...openMeasures, framed: true }, openMeasures.enclosed), 'a frame around the page is recognized, and a large open room is not taken for one')
+  // 0.8 m of door in the wall between rooms 1 and 3 (x 500 to 520), and a speck that is too small for a door
+  const withDoor = ranked(openPlan, [[100, 30, 103, 45]]), withSpeck = ranked(openPlan, [[100, 30, 103, 33]])
+  check(withDoor.access === .5 && withSpeck.access === 0 && openMeasures.access === 0 && auto.scoreDetection(withDoor, withDoor.enclosed) > auto.scoreDetection(openMeasures, openMeasures.enclosed), `rooms that can be reached through a door make a result more plausible (${withDoor.access}, ${withSpeck.access})`)
+  const asChoice = (preset, rooms, measures) => ({ preset, result: { rooms }, measures })
+  const poorMeasures = { ...openMeasures, rooms: 1, enclosed: openMeasures.enclosed * .1, roomShare: .3, fill: .5, continuity: .5 }
+  check(auto.rankDetections([asChoice('simple', openPlan, openMeasures), asChoice('hatched', [openPlan[1]], poorMeasures)]).map(entry => entry.preset).join() === 'simple', 'a result far worse than the best one is not offered')
 
   // In the background: the same result, and it can be cancelled
   const jobPlan = { image: blue.canvas, width: blue.widthM }
@@ -833,7 +910,9 @@ const unnamedBefore = await unnamed.count()
 const transformBefore = await board.getAttribute('style')
 await unnamed.first().click()
 await page.locator('[data-focus-marker]').waitFor()
-report(unnamedBefore > 0 && await board.getAttribute('style') !== transformBefore && await reviewPanel.locator('[data-room-actions]').count() === 1, 'an entry of the review list zooms to its place and selects the room')
+// The marker is drawn one update before the view moves
+const zoomedIn = await page.waitForFunction(before => document.querySelector('[data-floor-plan-overlay]').parentElement.getAttribute('style') !== before, transformBefore, { timeout: 5000 }).then(() => true, () => false)
+report(unnamedBefore > 0 && zoomedIn && await reviewPanel.locator('[data-room-actions]').count() === 1, 'an entry of the review list zooms to its place and selects the room')
 await reviewPanel.getByLabel('Room name').fill('Study')
 await reviewPanel.getByLabel('Room name').press('Enter')
 await page.waitForTimeout(100)

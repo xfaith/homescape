@@ -1,3 +1,4 @@
+import { absorbLeftovers, dropDoorsAlongWalls, interiorWindowsToDoors, type DetectedPixels } from './floorPlanCleanup'
 import { analyzeBackground, darkOnLight } from './floorPlanPolarity'
 import type { ReferencePlan } from './referencePlan'
 import type { FloorMaterial } from './types'
@@ -48,6 +49,8 @@ export const detectedSpaceFloor = (space: DetectedSpaceType): FloorMaterial => s
 export type BoundaryTool = 'wall' | 'outdoor' | 'door' | 'opening' | 'window' | 'erase' | 'virtual'
 /** Mask protocol: teal means a logical boundary, not a wall or an aperture. */
 export const VIRTUAL_BOUNDARY_RGB = [20, 184, 166] as const
+/** Orange marks a doorway. */
+export const DOORWAY_RGB = [249, 115, 22] as const
 /** Yellow is a user-requested native doorless wall opening. */
 export const WALL_OPENING_RGB = [234, 179, 8] as const
 /** Lime marks a physical boundary whose enclosed side defaults to a roofless patio. */
@@ -1061,6 +1064,18 @@ if (options.suppressDetachedObjects) {
     }
   }
 
+  /** Too small, too narrow (a wall cavity) or too irregular regions are no rooms. In pixels. */
+  const isRoom = (area: number, w: number, h: number) =>
+    area * metersPerPixel * metersPerPixel >= options.minRoomArea && w * metersPerPixel >= 0.6 && h * metersPerPixel >= 0.6 && area / (w * h) >= 0.45
+  // What lies on both sides of a guess shows whether it makes sense
+  const guesses: DetectedPixels = {
+    width, height, metersPerPixel, manual, radius,
+    barrier: expanded, structural: structuralWalls, windows: windowMask, doorways: doorwayMask, repairs: repairMask,
+  }
+  absorbLeftovers(guesses, isRoom)
+  dropDoorsAlongWalls(guesses)
+  interiorWindowsToDoors(guesses, isRoom)
+
   // Find connected open areas.
   const visited = new Uint8Array(total)
   const exterior = new Uint8Array(total)
@@ -1148,7 +1163,7 @@ if (options.suppressDetachedObjects) {
       tail / (roomWidth * roomHeight)
 
     // Reject tiny spaces and narrow wall cavities.
-    if (area < options.minRoomArea || widthM < 0.6 || depthM < 0.6 || fill < 0.45) {
+    if (!isRoom(tail, roomWidth, roomHeight)) {
       if (area >= 0.3) skippedAt.push({ x: (minX + maxX + 1) / 2 / width, y: (minY + maxY + 1) / 2 / height })
       continue
     }
