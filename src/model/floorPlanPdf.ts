@@ -3,7 +3,7 @@ import Worker from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker'
 import jbig2 from 'pdfjs-dist/wasm/jbig2.wasm?url'
 import openjpeg from 'pdfjs-dist/wasm/openjpeg.wasm?url'
 import { t } from '@/i18n'
-import { MAX_SOURCE_PIXELS, MAX_SOURCE_SIDE } from './referencePlan'
+import { MAX_PAGE_ASPECT, pageFile, pageScale } from './pageImage'
 import { UserError } from './userError'
 
 /*
@@ -16,12 +16,11 @@ import { UserError } from './userError'
  */
 
 const MAX_FILE_MB = 50
-/** Decoded pixels of a single picture inside a page. PDF.js leaves larger ones out (see isBlank). */
+/** Decoded pixels of a single picture inside a page. PDF.js leaves larger ones out, so the page can stay empty. */
 const MAX_PICTURE = 64_000_000
 /** Sides of a page in points (1/72 inch): from a stamp to far beyond the largest sheets */
 const MIN_PAGE = 8
 const MAX_PAGE = 100_000
-const MAX_ASPECT = 50
 const OPEN_TIMEOUT = 30_000
 const RENDER_TIMEOUT = 60_000
 const CLOSE_TIMEOUT = 1000
@@ -67,15 +66,8 @@ function limited<T>(work: Promise<T>, ms: number, failure: Promise<never>): Prom
 function pageSize(page: PDFPageProxy) {
   const { width, height } = page.getViewport({ scale: 1 })
   const short = Math.min(width, height), long = Math.max(width, height)
-  if (!(short >= MIN_PAGE && long <= MAX_PAGE && long / short <= MAX_ASPECT)) throw new UserError(t('This PDF page has an unusual size and cannot be used.'))
+  if (!(short >= MIN_PAGE && long <= MAX_PAGE && long / short <= MAX_PAGE_ASPECT)) throw new UserError(t('This PDF page has an unusual size and cannot be used.'))
   return { width, height, long }
-}
-
-/** A page without anything on it, or whose only picture was too large: one color everywhere */
-function isBlank(canvas: HTMLCanvasElement): boolean {
-  const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height)
-  const pixels = new Uint32Array(data.buffer)
-  return pixels.every(pixel => pixel === pixels[0])
 }
 
 export async function openPdf(file: Blob): Promise<PdfDocument> {
@@ -143,11 +135,8 @@ export async function openPdf(file: Blob): Promise<PdfDocument> {
       thumbnail: async (number, signal) => (await render(number, ({ long }) => THUMBNAIL_SIDE / long, signal)).toDataURL('image/jpeg', 0.8),
       image: async (number, name) => {
         try {
-          const canvas = await render(number, ({ width, height, long }) => Math.min(MAX_SOURCE_SIDE / long, Math.sqrt(MAX_SOURCE_PIXELS / (width * height))))
-          if (isBlank(canvas)) throw new UserError(t('This PDF page is empty, or its picture is too large to open. Save the page as an image and use that instead.'))
-          const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
-          if (!blob) throw damaged()
-          return new File([blob], name, { type: 'image/png' })
+          const canvas = await render(number, ({ width, height }) => pageScale(width, height))
+          return await pageFile(canvas, name, t('This PDF page is empty, or its picture is too large to open. Save the page as an image and use that instead.'))
         } catch (error) {
           throw readable(error)
         }

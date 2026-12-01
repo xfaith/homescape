@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { t } from '@/i18n'
 import { keepBeforeRemoving, placeProject, requestPersistence, useDraftStatus } from '@/model/floorPlanDrafts'
 import { readProjectFile } from '@/model/floorPlanProject'
+import { isSvg, svgImage } from '@/model/floorPlanSvg'
 import { activeHomeId, activeLevel, useLayout } from '@/model/layoutStore'
 import { referenceKey, useReferencePlan } from '@/model/referencePlan'
 import { errorText, UserError } from '@/model/userError'
@@ -89,7 +90,7 @@ export function usePlanUpload(planKey: string): PlanUploadState {
     }
     try {
       const given = await make()
-      const file = await isPdf(given) ? await pageOf(given) : given
+      const file = await isPdf(given) ? await pageOf(given) : await isSvg(given) ? await svgImage(given) : given
       if (!file) return
       if (file.type === 'application/json' || /\.json$/i.test(file.name)) {
         const project = await readProjectFile(file)

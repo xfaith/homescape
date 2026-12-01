@@ -2,6 +2,7 @@
 import { chromium } from 'playwright'
 import { drawSample, sampleAccuracy, SAMPLE_STYLES } from './floor-plan-samples.mjs'
 import { drawRandomPlan, scorePlan } from './floor-plan-set.mjs'
+import { avifImage, claiming, heicImage, heifBox, hostileSvg, svgFile, svgWalls } from './floor-plan-images.mjs'
 import { hostilePdf, hugePicturePdf, japanesePdf, lockedPdf, makePdf, planPage, scannedPdf } from './floor-plan-pdf.mjs'
 
 const BASE = process.env.HOMESCAPE_URL ?? 'http://localhost:5190/'
@@ -3332,6 +3333,231 @@ for (const granted of [false, true]) {
   await picker.getByRole('button', { name: 'Cancel' }).click()
   report(fits && problems.length === errorsBefore && !far.length, `the page choice fits on a phone, without errors ${problems.slice(errorsBefore).join('; ')}`)
   await pdfContext.close()
+}
+
+// AVIF, HEIC and SVG: checked before they are opened, and an SVG can neither run nor load anything
+{
+  const formatContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-GB' })
+  const tab = await formatContext.newPage()
+  const problems = [], far = []
+  let dialogs = 0
+  tab.on('pageerror', error => problems.push(error.message))
+  tab.on('dialog', dialog => { dialogs++; void dialog.dismiss() })
+  formatContext.on('request', request => { if (!/^(data|blob):/.test(request.url()) && new URL(request.url()).host !== new URL(BASE).host) far.push(request.url()) })
+  await tab.goto(BASE)
+  await tab.waitForSelector('body[data-ready="1"]')
+
+  const avif = avifImage(), heic = heicImage()
+  /** The size and format in the header, and what opening gives: the size and colors of the four quarters, or the message */
+  const open = (file, decode = true) => tab.evaluate(async ({ data, decode }) => {
+    const references = await import('/src/model/referencePlan.ts')
+    const { heifHeader } = await import('/src/model/heifHeader.ts')
+    const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0))
+    const header = references.imageHeaderSize(bytes), format = heifHeader(bytes)?.format ?? null
+    if (!decode) return { header, format }
+    try {
+      const { canvas } = await references.decodeReference(new Blob([bytes]))
+      const context = canvas.getContext('2d'), w = canvas.width, h = canvas.height
+      const colors = [[.25, .25], [.75, .25], [.25, .75], [.75, .75]].map(([x, y]) => {
+        const [r, g, b] = context.getImageData(Math.floor(x * w), Math.floor(y * h), 1, 1).data
+        return [r, g, b].map(value => (value > 128 ? 1 : 0)).join('')
+      })
+      return { header, format, w, h, colors: colors.join() }
+    } catch (error) {
+      return { header, format, error: error.message }
+    }
+  }, { data: file.toString('base64'), decode })
+
+  const opened = await open(avif)
+  report(opened.format === 'avif' && opened.header.width === 128 && opened.header.height === 64 && opened.w === 128 && opened.h === 64 && opened.colors === '100,010,001,111', `AVIF images open, and their size is read from the header (${JSON.stringify(opened)})`)
+  const wide = await open(claiming(avif, 20_000, 64)), large = await open(claiming(heic, 9000, 9000)), hidden = await open(claiming(avif, 10, 10))
+  // A small claim in front of a larger picture never gives more than was claimed
+  const bounded = Boolean(hidden.error) || (hidden.w <= 10 && hidden.h <= 10)
+  report(/too large/.test(wide.error) && /too large/.test(large.error) && bounded, `AVIF and HEIC images that claim too much are refused before they are decoded, and no picture is larger than its claim (${JSON.stringify(hidden)})`)
+  const photo = await open(heic)
+  report(photo.format === 'heic' && photo.header.width === 128 && (/cannot open this HEIC photo/.test(photo.error) || photo.colors === '100,010,001,111'), `HEIC photos open where the browser can, and the message says what to do elsewhere (${photo.error ?? 'opened'})`)
+
+  // Every cut, and every single byte of the header changed: an answer, never an exception
+  const meta = avif.indexOf('mdat') - 4
+  const broken = await tab.evaluate(async ({ files, meta }) => {
+    const { imageHeaderSize } = await import('/src/model/referencePlan.ts')
+    let failed = 0, cutRead = 0
+    for (const data of files) {
+      const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0))
+      for (let length = 0; length < bytes.length; length++) {
+        try { if (imageHeaderSize(bytes.slice(0, length)) && length < meta) cutRead++ } catch { failed++ }
+      }
+      for (let at = 0; at < Math.min(bytes.length, 420); at++) {
+        for (const value of [0, 1, 127, 255]) {
+          const changed = bytes.slice()
+          changed[at] = value
+          try { imageHeaderSize(changed) } catch { failed++ }
+        }
+      }
+    }
+    return { failed, cutRead }
+  }, { files: [avif, heic].map(file => file.toString('base64')), meta })
+  const animated = await open(Buffer.concat([avif, heifBox('moov')]), false)
+  const many = await open(Buffer.concat([avif, ...Array(20_000).fill(heifBox('free'))]), false)
+  const twice = await open(Buffer.concat([avif, avif.subarray(32, meta)]), false)
+  report(broken.failed === 0 && broken.cutRead === 0 && [animated, many, twice].every(file => file.header === null), `damaged, animated and unusual AVIF and HEIC files are refused safely (${JSON.stringify(broken)})`)
+
+  /** What Homescape makes of an SVG: the size and some colors (shares of the image), or the message */
+  const svg = (text, points = []) => tab.evaluate(async ({ text, points }) => {
+    const { isSvg, svgImage } = await import('/src/model/floorPlanSvg.ts')
+    const file = new File([text], 'House.svg'), known = await isSvg(file), start = performance.now()
+    try {
+      const made = await svgImage(file)
+      const bitmap = await createImageBitmap(made)
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d')
+      context.drawImage(bitmap, 0, 0)
+      return { known, name: made.name, type: made.type, w: bitmap.width, h: bitmap.height, colors: points.map(([x, y]) => [...context.getImageData(Math.floor(x * bitmap.width), Math.floor(y * bitmap.height), 1, 1).data].join('.')).join() }
+    } catch (error) {
+      return { known, error: error.message, ms: performance.now() - start }
+    }
+  }, { text, points })
+  /** The copy that is drawn */
+  const copyOf = text => tab.evaluate(async text => (await import('/src/model/floorPlanSvg.ts')).prepareSvg(text).svg, text)
+
+  // Left wall, first room, the door between the rooms, outside
+  const places = [[60 / 800, .5], [.3, .5], [.5, 245 / 500], [.01, .01]]
+  const plain = await svg(svgFile(svgWalls), places)
+  report(plain.known && plain.name === 'House' && plain.type === 'image/png' && plain.colors === '34.34.34.255,255.255.255.255,255.255.255.255,255.255.255.255' && plain.w <= 4096 && plain.w * plain.h <= 8_000_000 && plain.w * plain.h > 7_900_000 && Math.abs(plain.w / plain.h - 1.6) < .002, `an SVG becomes a detailed image on white (${plain.error ?? `${plain.w} × ${plain.h}`})`)
+
+  const sizes = {
+    millimetres: [svgFile(svgWalls, 'width="200mm" height="100mm" viewBox="0 0 800 400"'), 2],
+    'one side': [svgFile(svgWalls, 'width="10cm" viewBox="0 0 800 500"'), 1.6],
+    percent: [svgFile(svgWalls, 'width="100%" height="100%" viewBox="0 0 800 500"'), 1.6],
+    'no view box': [svgFile(svgWalls, 'width="800" height="500px"'), 1.6],
+    'own shape': [svgFile(svgWalls, 'width="500" height="500" viewBox="0 0 800 500"'), 1],
+    'tiny units': [svgFile('<rect x=".01" y=".01" width=".05" height=".03"/>', 'viewBox="0 0 .1 .05"'), 2],
+  }
+  const wrong = []
+  for (const [name, [text, aspect]] of Object.entries(sizes)) {
+    const made = await svg(text)
+    if (!(Math.abs(made.w / made.h - aspect) < .005)) wrong.push(`${name} ${made.error ?? made.w / made.h}`)
+  }
+  const sizeless = []
+  for (const attributes of ['', 'width="100%" height="50%"', 'viewBox="0 0 0 10"', 'viewBox="0 0 NaN 10"', 'viewBox="0 0 1000 1"', 'width="1e300" height="1e300"', 'width="-5" height="5"']) {
+    const made = await svg(svgFile(svgWalls, attributes))
+    if (!/no usable size/.test(made.error)) sizeless.push(`${attributes}: ${made.error ?? 'opened'}`)
+  }
+  report(!wrong.length && !sizeless.length, `SVG sizes are understood in every unit, and files without one are refused ${wrong.join('; ')} ${sizeless.join('; ')}`)
+
+  const hostile = await svg(hostileSvg(), places)
+  // Without its escape, this is no function a browser knows; the other one lost its name too
+  const copied = (await copyOf(hostileSvg())).replace('u72l("https://example.com/h.svg#m")', '').replace('none("https://example.com/s.png" 1x)', '')
+  await tab.waitForTimeout(300)
+  const hacked = await tab.evaluate(() => 'hacked' in globalThis)
+  const left = /example[.]com|hacked|javascript|script|foreignObject|iframe|animate|filter|data:|@import|font-face|image-set|xml-stylesheet|onload|onclick|\\/i.exec(copied)
+  report(hostile.colors === plain.colors && !left && !hacked && !dialogs && !far.length, `nothing in an SVG can run, or load anything from another server ${hostile.error ?? ''} ${left?.[0] ?? ''} ${far.join()}`)
+
+  // What real drawing programs write has to survive that
+  const png = await tab.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 8
+    const context = canvas.getContext('2d')
+    context.fillStyle = '#ff0000'
+    context.fillRect(0, 0, 8, 8)
+    return canvas.toDataURL('image/png')
+  })
+  const real = await svg(`<?xml version="1.0" encoding="utf-8"?>
+<!-- Generator -->
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [ <!ENTITY ns_svg "http://www.w3.org/2000/svg"> <!ENTITY ns_xlink "http://www.w3.org/1999/xlink"> ]>
+<s:svg xmlns:s="&ns_svg;" xmlns:xlink="&ns_xlink;" xmlns:other="http://example.org/other" viewBox="0 0 100 100" other:version="1">
+<other:settings/><s:metadata>text</s:metadata>
+<s:style type="text/css"><![CDATA[ .green{fill:#00ff00} .cut{clip-path:url(#clip)} ]]></s:style>
+<s:defs><s:rect id="part" width="20" height="20"/><s:linearGradient id="blue"><s:stop stop-color="#0000ff"/></s:linearGradient><s:clipPath id="clip"><s:rect width="10" height="10"/></s:clipPath></s:defs>
+<s:g transform="translate(10 10)"><s:use xlink:href="#part" class="green"/></s:g>
+<s:rect x="60" y="10" width="20" height="20" style="fill:url('#blue')"/>
+<s:image x="10" y="60" width="20" height="20" xlink:href="${png}"/>
+<s:switch><s:foreignObject width="20" height="20"/><s:rect x="60" y="60" width="20" height="20"/></s:switch>
+<s:rect class="cut" width="50" height="50" fill="#ff00ff"/>
+</s:svg>`, [[.2, .2], [.7, .2], [.2, .7], [.7, .7], [.05, .05], [.4, .4]])
+  report(real.known && real.colors === '0.255.0.255,0.0.255.255,255.0.0.255,0.0.0.255,255.0.255.255,255.255.255.255', `styles, reused parts, gradients, clipped shapes, embedded pictures and short names stay (${real.error ?? real.colors})`)
+
+  const nested = Array.from({ length: 12 }, (_, level) => `<g id="n${level + 1}">${`<use href="#n${level}"/>`.repeat(10)}</g>`).join('')
+  const masks = Array.from({ length: 24 }, (_, level) => `<mask id="m${level + 1}">${`<rect width="9" height="9" mask="url( '#m${level}')"/>`.repeat(2)}</mask>`).join('')
+  const hugePng = Buffer.from(png.split(',')[1], 'base64')
+  hugePng.writeUInt32BE(30_000, 16)
+  hugePng.writeUInt32BE(30_000, 20)
+  const bombs = {
+    'nested uses': svgFile(`<defs><rect id="n0" width="1" height="1"/>${nested}</defs><use href="#n12"/>`),
+    'nested masks': svgFile(`${masks}<rect width="9" height="9" style="mask: url(#m24)"/>`),
+    'a loop': svgFile('<g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g>'),
+    'a long chain': svgFile(Array.from({ length: 6000 }, (_, i) => `<g id="c${i}"><use href="#c${i + 1}"/></g>`).join('')),
+    'deep groups': svgFile(`${'<g>'.repeat(230)}${svgWalls}${'</g>'.repeat(230)}`),
+    'entities in entities': `<!DOCTYPE svg [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;">]>${svgFile('<text>&b;</text>')}`,
+    'a long entity': `<!DOCTYPE svg [<!ENTITY a "${'a'.repeat(5000)}">]>${svgFile('<text>&a;</text>')}`,
+    'an outside entity': `<!DOCTYPE svg [<!ENTITY a SYSTEM "https://example.com/secret">]>${svgFile('<text>&a;</text>')}`,
+    'many entities': `<!DOCTYPE svg [<!ENTITY a "aaaaaaaaaa">]>${svgFile(`<text>${'&a;'.repeat(20_000)}</text>`)}`,
+    'a huge picture': svgFile(`<image width="9" height="9" href="data:image/png;base64,${hugePng.toString('base64')}"/>`),
+  }
+  const survived = []
+  for (const [name, text] of Object.entries(bombs)) {
+    const made = await svg(text)
+    if (!/too complex/.test(made.error) || made.ms > 3000) survived.push(`${name}: ${made.error ?? 'opened'} ${Math.round(made.ms ?? 0)} ms`)
+  }
+  report(!survived.length && !far.length, `SVG files that would hang the browser are refused at once ${survived.join('; ')}`)
+
+  // Long texts that slow patterns would never finish
+  const long = {
+    comments: svgFile(`<style>${'/*'.repeat(500_000)}</style>${svgWalls}`),
+    addresses: svgFile(`<style>${'url('.repeat(400_000)}</style>${svgWalls}`),
+    spaces: svgFile(`<g fill="url(${' '.repeat(1_000_000)}">${svgWalls}</g>`),
+    fonts: svgFile(`<style>${'@font-face'.repeat(150_000)}</style>${svgWalls}`),
+    size: svgFile(svgWalls, `width="${'1'.repeat(1_000_000)}x" viewBox="0 0 800 500"`),
+    entities: `<!DOCTYPE svg [${'<!ENTITY a "'.repeat(100_000)}]>${svgFile(svgWalls)}`,
+  }
+  const slow = []
+  for (const [name, text] of Object.entries(long)) {
+    const start = Date.now()
+    await svg(text)
+    if (Date.now() - start > 8000) slow.push(`${name} ${Date.now() - start} ms`)
+  }
+  report(!slow.length, `long texts in an SVG never hang the page ${slow.join('; ')}`)
+
+  const messages = []
+  for (const [name, text, expected] of [
+    ['damaged', '<svg xmlns="http://www.w3.org/2000/svg"><g>', /may be damaged/],
+    ['a web page', `<html xmlns="http://www.w3.org/1999/xhtml">${svgFile(svgWalls)}</html>`, /may be damaged/],
+    ['empty', svgFile(''), /is empty/],
+    ['only a link', svgFile('<image href="https://example.com/plan.png" width="800" height="500"/>'), /is empty/],
+    ['too large', svgFile(`<desc>${'a'.repeat(10.1 * 1024 * 1024)}</desc>`), /under 10 MB/],
+  ]) {
+    const made = await svg(text)
+    if (!expected.test(made.error)) messages.push(`${name}: ${made.error ?? 'opened'}`)
+  }
+  const others = await tab.evaluate(async texts => {
+    const { isSvg } = await import('/src/model/floorPlanSvg.ts')
+    return (await Promise.all(texts.map(text => isSvg(new Blob([text]))))).join()
+  }, ['{"app":"<svg>"}', 'a <svg>', '<html></html>', '', `﻿\n${svgFile('')}`])
+  report(!messages.length && others === 'false,false,false,false,true' && !far.length, `every refused SVG says why, and other files are not taken for one ${messages.join('; ')} ${others}`)
+
+  // The same way as every other file: by its content, with the question, and nothing is replaced by a bad one
+  await tab.evaluate(() => {
+    window.__homescape.setMode('edit')
+    window.__homescape.getState().layout.addLevel({})
+  })
+  const field = tab.getByLabel('Upload reference image')
+  const planNow = () => tab.evaluate(() => Object.values(window.__homescape.floorPlan().plans).map(plan => `${plan.name} ${plan.source.width} ${plan.image.width}`).join())
+  await field.waitFor()
+  const hint = await tab.locator('[data-reference-plan]').textContent(), accepted = await field.getAttribute('accept')
+  await field.setInputFiles({ name: 'Ground floor.svg', mimeType: '', buffer: Buffer.from(hostileSvg()) })
+  const first = await tab.waitForFunction(() => Object.values(window.__homescape.floorPlan().plans)[0]).then(planNow)
+  await tab.screenshot({ path: 'shots/floor-plan-svg.png' })
+  await tab.locator('[data-reference-plan] [data-guide-step="image"]').click()
+  await field.setInputFiles({ name: 'photo.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(svgFile('')) })
+  await tab.locator('[data-replace-confirm]').click()
+  const refusal = await tab.locator('[data-upload-error]').waitFor({ timeout: 10_000 }).then(() => tab.locator('[data-upload-error]').textContent(), () => '')
+  const kept = await planNow()
+  await field.setInputFiles({ name: 'plan', mimeType: '', buffer: avif })
+  await tab.locator('[data-replace-confirm]').click()
+  const replaced = await tab.waitForFunction(() => Object.values(window.__homescape.floorPlan().plans)[0]?.name === 'plan', null, { timeout: 10_000 }).then(planNow, () => '')
+  report(/AVIF or SVG/.test(hint) && /[.]avif,[.]svg/.test(accepted) && !/heic/.test(accepted) && first === `Ground floor ${plain.w} 2048` && /is empty/.test(refusal) && kept === first && replaced === 'plan 128 128', `SVG and AVIF files open like other images, whatever they are called (${first}; ${refusal}; ${replaced})`)
+  const after = await tab.evaluate(() => ['hacked' in globalThis, document.querySelector('foreignObject, svg script') !== null].join())
+  report(after === 'false,false' && !dialogs && !far.length && !problems.length, `no errors, requests or scripts with the new formats ${after} ${far.join()} ${problems.join('; ')}`)
+  await formatContext.close()
 }
 
 // Units everywhere: the same room in metres and in feet

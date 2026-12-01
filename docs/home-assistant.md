@@ -69,13 +69,15 @@ app's code, but not your data. Your entities, areas and plan are only loaded ove
 
 ## Where your data lives
 
-Homescape has no server and no account, and nothing leaves your network.
+Homescape has no server and no account, and nothing leaves your network. To start from a picture of your home, see
+[importing a floor plan](floor-plan-import.md).
 
 | What | Where | Who can see it |
 | --- | --- | --- |
 | Your homes and plans | Home Assistant, in your user's frontend storage (`/config/.storage/frontend.user_data_<user id>`, key `homescape-plan`) | Your Home Assistant user |
 | Previous versions of the plan | The same place, key `homescape-plan-backups` (up to 3) | Your Home Assistant user |
 | A working copy and up to 5 replaced versions | This browser's local storage | This browser |
+| Floor plan pictures and their drafts | This browser's database (IndexedDB `homescape-floor-plans`) | Everyone who uses Homescape in this browser |
 | Settings of this device (sound, panel, language, connection) | This browser's local storage | This browser |
 
 - **No internet needed.** Homescape makes no requests outside your Home Assistant: no cloud, no account, no tracking.
@@ -83,7 +85,8 @@ Homescape has no server and no account, and nothing leaves your network.
   downloads it from GitHub, so that step needs a connection.)
 - **The app stores nothing.** Updating, stopping or uninstalling the Homescape app, or deleting the files in `/config/www`,
   does not touch your plan.
-- **Backups:** Home Assistant backups include your plan, because they include `/config/.storage`.
+- **Backups:** Home Assistant backups include your plan, because they include `/config/.storage`. They do not include floor
+  plan drafts: [save a project file](floor-plan-import.md#saving-your-work) to keep one.
 - **Each Home Assistant user has their own plan.** Someone signing in with another user starts with their own. To share a
   home, sign in with the same user on those devices, or use **Plan history > Download all homes** and open the file in
   **Edit**.

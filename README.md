@@ -53,6 +53,9 @@ entities; you shape it further directly in 3D.
   them for open-plan spaces: each room keeps its own name and Home Assistant area. Straight or U-shaped stairs (walls
   along them if you like), L-shaped sofas and counters, tall kitchen cabinets, garage doors as wide as two cars. The
   item search matches types and English names in any language. Several homes, each with its own floors.
+- **Start from a floor plan**: turn a picture, PDF or SVG of your floor plan into rooms, walls, doors and windows. You
+  correct and check the result before anything is added, and the file never leaves your browser. See
+  [importing a floor plan](docs/floor-plan-import.md).
 - **Houses and flats**: an apartment mode for a flat on any floor of a building, with the street far below and no roof.
 - **Walk through it**: a first-person mode with the real sun position, stairs between floors and doors that open.
 - **Life in the house**: people go where your motion, occupancy or presence sensors detect someone, watch TV, sleep at

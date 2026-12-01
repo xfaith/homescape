@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { t } from '@/i18n'
 import { useFloorPlanEditor } from './floorPlanEditor'
 import type { Point2 } from './floorPlanCoordinates'
+import { heifHeader } from './heifHeader'
 import { IDENTITY, type Corners, type Projection } from './floorPlanProjection'
 import { uid } from './ids'
 import { UserError } from './userError'
@@ -102,8 +103,9 @@ export const MAX_SOURCE_PIXELS = 8_000_000
  * Decoding happens at full size before the image is scaled down, so a small, highly compressed file of huge pixel
  * dimensions can take gigabytes. 64 megapixels (about 256 MB decoded) are enough for the photos of current phones.
  */
-const MAX_MEGAPIXELS = 64
+export const MAX_MEGAPIXELS = 64
 const MAX_SIDE = 16_384
+export const isTooLarge = ({ width, height }: { width: number; height: number }) => width > MAX_SIDE || height > MAX_SIDE || width * height > MAX_MEGAPIXELS * 1_000_000
 
 /**
  * Pixel size from a WebP header. The size of the whole image comes first in some files, and the decoder then reads the
@@ -134,7 +136,7 @@ function webpSize(bytes: Uint8Array, view: DataView): { width: number; height: n
   return null
 }
 
-/** Pixel size from a PNG, JPEG or WebP header, read without decoding the image; null when it cannot be found. */
+/** Pixel size from a PNG, JPEG, WebP, AVIF or HEIC header, read without decoding the image; null when it cannot be found. */
 export function imageHeaderSize(bytes: Uint8Array): { width: number; height: number } | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   // PNG: signature, then the IHDR chunk with width and height as big-endian 32-bit numbers
@@ -142,6 +144,8 @@ export function imageHeaderSize(bytes: Uint8Array): { width: number; height: num
     return { width: view.getUint32(16), height: view.getUint32(20) }
   }
   if (bytes.length >= 12 && view.getUint32(0) === 0x52494646 && view.getUint32(8) === 0x57454250) return webpSize(bytes, view)
+  const heif = heifHeader(bytes)
+  if (heif) return { width: heif.width, height: heif.height }
   // JPEG: walk the segments to the first start-of-frame marker (SOF0-SOF15 except DHT, JPG and DAC)
   if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
     let at = 2
@@ -166,13 +170,16 @@ const damagedImage = () => new UserError(t('This image could not be opened. It m
 
 /** Decodes an image after checking its size from the header, as large as a source may be */
 export async function decodeReference(file: Blob): Promise<{ canvas: HTMLCanvasElement; aspect: number }> {
-  const size = imageHeaderSize(new Uint8Array(await file.arrayBuffer()))
-  if (!size || !size.width || !size.height) throw new UserError(t('This file is not a readable PNG, JPEG or WebP image.'))
-  if (size.width > MAX_SIDE || size.height > MAX_SIDE || size.width * size.height > MAX_MEGAPIXELS * 1_000_000) {
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  const size = imageHeaderSize(bytes)
+  if (!size || !size.width || !size.height) throw new UserError(t('This file is not a readable PNG, JPEG, WebP, AVIF or SVG image.'))
+  if (isTooLarge(size)) {
     throw new UserError(t('The image is too large ({width} × {height} pixels). Use an image under {limit} megapixels.', { width: size.width, height: size.height, limit: MAX_MEGAPIXELS }))
   }
   const bitmap = await createImageBitmap(file).catch((error: unknown) => {
     console.warn(error)
+    // Safari opens them, most other browsers do not
+    if (heifHeader(bytes)?.format === 'heic') throw new UserError(t('This browser cannot open this HEIC photo. Save it as JPEG or PNG and use that instead.'))
     throw damagedImage()
   })
   try {

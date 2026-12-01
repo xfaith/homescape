@@ -68,7 +68,7 @@ npm run check:weather   # HA weather: rain, snow, storm, fog, wind, clouds, prev
 npm run check:dashboard # Dashboard customization: moving and dragging cards, hiding cards, tiles and rows, favorites, saving, new rooms, sync to HA, reset, phone: 15 checks
 npm run check:apartment # apartment mode: House / Apartment and the building floor, floor names, no roof or roof controls, the street below with the facade, nobody waiting outside, arrivals and the walk inside the entrance, reload, undo; gardens, roads and their items down on the street (labels, lights, railing, walk, dragging, the placing ghost, street life) while the balcony stays up: 34 checks
 npm run check:windows   # fixed windows: the Opens / Fixed switch, no hinge or flip on a fixed window, the preset card, undo; sliding doors, double windows, wall openings, garage door width: 38 checks
-npm run check:floor-plan # reference floor plan guide: image changes, photos taken at an angle, scale from several lines, light walls, automatic plan type on drawn samples (tools/floor-plan-samples.mjs), detection in the background, detecting again without losing corrections, review list, generation, drafts (reloads, two tabs, unreadable and newer data), project files, meters and feet, themes, phone, why a place is no room, exact wall positions, room types, Home Assistant areas, paste and drop, redo, use without a mouse, mirroring, the sample plan, door symbols, hinge and swing, suggested stairs, walls drawn as two lines, the picked wall color, PDFs made for the checks (tools/floor-plan-pdf.mjs; docs/floor-plan-workspace.md): 394 checks
+npm run check:floor-plan # reference floor plan guide: image changes, photos taken at an angle, scale from several lines, light walls, automatic plan type on drawn samples (tools/floor-plan-samples.mjs), detection in the background, detecting again without losing corrections, review list, generation, drafts (reloads, two tabs, unreadable and newer data), project files, meters and feet, themes, phone, why a place is no room, exact wall positions, room types, Home Assistant areas, paste and drop, redo, use without a mouse, mirroring, the sample plan, door symbols, hinge and swing, suggested stairs, walls drawn as two lines, the picked wall color, PDFs made for the checks (tools/floor-plan-pdf.mjs), AVIF, HEIC and SVG files (tools/floor-plan-images.mjs; docs/floor-plan-workspace.md): 407 checks
 npm run bench:floor-plan # how well floor plans are detected, on random drawn plans with known answers or a folder of your own (tools/floor-plan-bench.mjs, tools/floor-plan-set.mjs); a measurement, not a check
 npm run check:home      # editing and items: doors, bindings, shaped rooms, resizing, deletion, item settings and models, the L sectional sofa, lights, migrations, people cues, groups, storage protection: 201 checks
 ```
@@ -139,7 +139,7 @@ src/
 │  ├─ pets.ts           pets: walking grid, A*, needs, goals
 │  ├─ migrate.ts        stored plan migrations
 │  ├─ units.ts          meters or feet: choice (useUnits), display (formatLength...) and reading (parseLength); data is always in metres
-│  ├─ referencePlan.ts, floorPlan*.ts   reference floor plan: image, scale, detection, corrections, import, review, drafts and project files (docs/floor-plan-workspace.md)
+│  ├─ referencePlan.ts, floorPlan*.ts, heifHeader.ts, pageImage.ts   reference floor plan: image and file formats, scale, detection, corrections, import, review, drafts and project files (docs/floor-plan-workspace.md)
 │  ├─ ids.ts            uid
 │  ├─ generate.ts       auto plan from HA areas + entities
 │  └─ layoutStore.ts    plan, selection, mode, tool, undo/redo, localStorage, JSON export/import
@@ -584,4 +584,4 @@ Rules:
 
 - Visual inspiration: WareTrack by Dilum Sanjaya.
 - License: GPL-3.0-or-later (`LICENSE`, `package.json > license`). Licenses of the libraries, fonts and generated sounds: `THIRD_PARTY_NOTICES.md` (home-assistant-js-websocket Apache-2.0, Lucide ISC, Stable Audio 3 sounds under the Stability AI Community License).
-- Running inside Home Assistant (user guide): `docs/home-assistant.md`. Contributing: `CONTRIBUTING.md`.
+- User guides: running inside Home Assistant `docs/home-assistant.md`, importing a floor plan `docs/floor-plan-import.md`. Contributing: `CONTRIBUTING.md`.

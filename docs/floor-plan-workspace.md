@@ -1,5 +1,7 @@
 # 2D floor-plan workspace
 
+How the floor plan import works inside. For a guide to using it, see [floor-plan-import.md](floor-plan-import.md).
+
 The 2D workspace is a presentation layer over the existing reference-image detection workflow. It occupies the scene area while detection and generation settings remain in the inspector.
 
 ## The guide
@@ -13,7 +15,7 @@ The 2D workspace is a presentation layer over the existing reference-image detec
 
 ### Opening a file
 
-`ui/usePlanUpload.ts` opens images, PDFs and project files that are chosen, pasted or dropped, and the sample plan. All of them take the same way: the file is checked, replacing a plan asks first, and a copy of it is kept. Paste and drop work anywhere in the window while the floor plan panel is there.
+`ui/usePlanUpload.ts` opens images, PDFs, SVGs and project files that are chosen, pasted or dropped, and the sample plan. All of them take the same way: the file is checked, replacing a plan asks first, and a copy of it is kept. Paste and drop work anywhere in the window while the floor plan panel is there.
 
 - Only files are taken, one at a time. Pasted or dropped links and text are ignored, so nothing is ever fetched from another site.
 - Dragging a file is always handled, also when it cannot be opened right now: the browser would otherwise leave Homescape to show the file.
@@ -38,6 +40,18 @@ A PDF can come from anyone:
 
 `@napi-rs/canvas`, an optional part of `pdfjs-dist` for drawing outside the browser, is in `package-lock.json` because `npm ci` fails without it. Homescape never uses it, and it is not part of any build.
 
+### SVG files
+
+`floorPlanSvg.ts` turns an SVG into a PNG, like a PDF page (`pageImage.ts` has what they share: the size and the check for an empty page). It is drawn on white. An SVG is known by its content. It is a document that can hold scripts, links and references, and it can come from anyone:
+
+- The file itself is never shown. `DOMParser` reads it into a document that runs and loads nothing. `safeCopy` then builds a new drawing from a list of known elements. Scripts, `foreignObject`, filters and animations are not on it, and event handlers are dropped. **Add to the list, never turn it into a list of what to leave out.**
+- References must stay inside the file. Embedded pictures must be PNG, JPEG or WebP, and each one and all of them together must stay under the limits for images. `cleanStyle` removes everything that can name another file from styles, also when escapes or comments hide it.
+- The copy is only drawn through `<img>`, where browsers run no scripts and load nothing. Never put it, or any part of the file, into the page.
+- `countDrawn` counts repeated parts as often as they are drawn, so a small file cannot grow into millions of elements. Loops are refused. Entities may only be short names, as old Illustrator files use them, because they can grow in the same way.
+- Every pattern must take linear time, also when the end it looks for is missing. A check tries long texts.
+
+**What this does not cover:** drawing happens on the page and cannot be stopped. References in style sheets are not counted (only those in attributes are), and neither is the work that a single shape needs. A file made for it can therefore still make the tab hang. Nothing is saved or replaced before a file has opened, so closing the tab is enough.
+
 ## State ownership
 
 - `model/referencePlan.ts` owns the images, their placement, the scale (`scaleSource`, measured lines) and the guide step.
@@ -56,7 +70,11 @@ A PDF can come from anyone:
 
 Only `activeWorkspace` (set while a large surface is really on screen) hides the 3D toolbars and turns off the app's global shortcuts (`App.tsx > useShortcuts`, `floorPlanWorkspaceActive`). Switching floor or home unmounts the panel and releases it, so the 3D editor is never left hidden behind nothing. The surfaces are portals in `document.body`, outside the app element that carries the theme, so each sets `data-night` itself.
 
-Images are checked before decoding: `imageHeaderSize` reads the PNG, JPEG or WebP header, and images over 64 megapixels or 16384 px per side are refused (a small, highly compressed file could otherwise take gigabytes to decode). 64 megapixels take about 256 MB and allow the 48 and 50 megapixel photos of current phones; files may have up to 30 MB. The header decides what kind of image a file is, not its type, which some systems leave empty. A WebP file can state its size twice, for the whole image and for the frame: the larger one counts. Animated WebP files are refused.
+Images are checked before decoding: `imageHeaderSize` reads the PNG, JPEG, WebP, AVIF or HEIC header, and images over 64 megapixels or 16384 px per side are refused (a small, highly compressed file could otherwise take gigabytes to decode). 64 megapixels take about 256 MB and allow the 48 and 50 megapixel photos of current phones; files may have up to 30 MB. The header decides what kind of image a file is, not its type, which some systems leave empty. A WebP file can state its size twice, for the whole image and for the frame: the larger one counts. Animated WebP files are refused.
+
+AVIF and HEIC files are made of the same boxes (`heifHeader.ts`). They can hold several pictures, such as tiles and a preview: the largest `ispe` size counts. Animations, damaged boxes and files with more than one `meta` box are refused. The size is what the file claims. The size inside the compressed picture is not read, so the browser's own limits apply to that. Chrome scales such a picture to the claimed size, and a check makes sure that the result is never larger than that.
+
+There is no HEIC decoder in Homescape. `createImageBitmap` opens HEIC where the browser can (Safari), and otherwise the message says what to do. The file field does not list HEIC on purpose: Safari on iPhones and iPads then turns photos into JPEG by itself, also in versions that cannot decode HEIC on a page. This behavior still has to be tested on real devices.
 
 Tests read this state through `window.__homescape.floorPlan()`. They never import the stores: after a hot reload an import can be a second, empty copy.
 
