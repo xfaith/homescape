@@ -1,5 +1,6 @@
 import { positive, type Point2 } from './floorPlanCoordinates'
 import { roomProblem, type BoundaryEdit, type DetectedRoom, type RoomProblem } from './floorPlanDetection'
+import { forEachRun } from './floorPlanFlood'
 import { regionRuns } from './floorPlanRegions'
 
 /*
@@ -246,16 +247,11 @@ function regionAt(grid: Grid, start: number): Region {
 /** A region as rectangles in the 1000 x 1000 space of detected rooms; the ring is left out */
 function regionPath({ width, height }: Grid, cells: Int32Array): string {
   const sx = 1000 / (width - 2), sy = 1000 / (height - 2)
-  const sorted = cells.slice().sort()
   const parts: string[] = []
-  for (let i = 0; i < sorted.length;) {
-    const first = i
-    while (i + 1 < sorted.length && sorted[i + 1] === sorted[i] + 1) i++
-    const x = sorted[first] % width, y = (sorted[first] - x) / width
-    const w = (sorted[i] - sorted[first] + 1) * sx
+  forEachRun(cells, width, (x, y, length) => {
+    const w = length * sx
     parts.push(`M${(x - 1) * sx} ${(y - 1) * sy}h${w}v${sy}h${-w}Z`)
-    i++
-  }
+  })
   return parts.join(' ')
 }
 

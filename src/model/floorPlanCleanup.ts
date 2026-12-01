@@ -1,3 +1,5 @@
+import { floodFill } from './floorPlanFlood'
+
 /*
  * Corrects guesses of the detector once it is known what lies on both sides of them. Pure pixel work for the worker.
  */
@@ -86,35 +88,19 @@ function runsAlongWall({ width, height, metersPerPixel, structural }: DetectedPi
 function findRegions({ width, height, barrier }: DetectedPixels): Regions {
   const total = width * height
   const labels = new Int32Array(total)
-  const queue = new Int32Array(total)
+  const flood = floodFill(width, height)
   const regions: Regions = { labels, area: [0], outside: [false], box: [{ x0: 0, y0: 0, x1: 0, y1: 0 }] }
   for (let start = 0; start < total; start++) {
     if (barrier[start] || labels[start]) continue
     const label = regions.area.length
-    let head = 0, tail = 1
-    let outside = false
-    const box = { x0: width, y0: height, x1: 0, y1: 0 }
-    queue[0] = start
-    labels[start] = label
-    const add = (index: number) => {
-      if (barrier[index] || labels[index]) return
+    const { cells, edge, x0, y0, x1, y1 } = flood(start, index => {
+      if (barrier[index] || labels[index]) return false
       labels[index] = label
-      queue[tail++] = index
-    }
-    while (head < tail) {
-      const index = queue[head++]
-      const x = index % width, y = (index - x) / width
-      box.x0 = Math.min(box.x0, x); box.x1 = Math.max(box.x1, x)
-      box.y0 = Math.min(box.y0, y); box.y1 = Math.max(box.y1, y)
-      if (x === 0 || y === 0 || x === width - 1 || y === height - 1) outside = true
-      if (x > 0) add(index - 1)
-      if (x < width - 1) add(index + 1)
-      if (y > 0) add(index - width)
-      if (y < height - 1) add(index + width)
-    }
-    regions.area.push(tail)
-    regions.outside.push(outside)
-    regions.box.push(box)
+      return true
+    })!
+    regions.area.push(cells.length)
+    regions.outside.push(edge)
+    regions.box.push({ x0, y0, x1, y1 })
   }
   return regions
 }
@@ -150,7 +136,8 @@ export function closeLeaks(pixels: DetectedPixels, evidence: Uint8Array, dark: U
     const joint = step === LEAK_JOINT
     const maxGap = Math.round(step / metersPerPixel)
     const regions = findRegions(pixels)
-    const gaps: { cells: number[]; box: Box; across: boolean }[] = []
+    const gaps: { cells: Int32Array; box: Box; across: boolean }[] = []
+    const flood = floodFill(width, height)
     for (const across of [false, true]) {
       const candidates = new Uint8Array(total)
       const length = across ? height : width
@@ -193,24 +180,17 @@ export function closeLeaks(pixels: DetectedPixels, evidence: Uint8Array, dark: U
           p = end
         }
       }
+      const take = (index: number) => {
+        if (!candidates[index]) return false
+        candidates[index] = 0
+        return true
+      }
       for (let start = 0; start < total; start++) {
-        if (!candidates[start]) continue
-        const cells = [start]
-        const box = { x0: width, y0: height, x1: 0, y1: 0 }
-        candidates[start] = 0
-        for (let head = 0; head < cells.length; head++) {
-          const index = cells[head]
-          const x = index % width, y = (index - x) / width
-          box.x0 = Math.min(box.x0, x); box.x1 = Math.max(box.x1, x)
-          box.y0 = Math.min(box.y0, y); box.y1 = Math.max(box.y1, y)
-          for (const next of [x > 0 ? index - 1 : -1, x < width - 1 ? index + 1 : -1, index - width, index + width]) {
-            if (next < 0 || next >= total || !candidates[next]) continue
-            candidates[next] = 0
-            cells.push(next)
-          }
-        }
+        const area = flood(start, take)
+        if (!area) continue
+        const box = { x0: area.x0, y0: area.y0, x1: area.x1, y1: area.y1 }
         const long = across ? box.y1 - box.y0 : box.x1 - box.x0, short = across ? box.x1 - box.x0 : box.y1 - box.y0
-        if (short > 0 && short <= depth && (joint || long > short)) gaps.push({ cells, box, across })
+        if (short > 0 && short <= depth && (joint || long > short)) gaps.push({ cells: area.cells.slice(), box, across })
       }
     }
 
@@ -368,28 +348,17 @@ export function interiorWindowsToDoors(pixels: DetectedPixels, isRoom: (area: nu
   const regions = findRegions(pixels)
   const reach = Math.max(2, Math.ceil(WALL_REACH / metersPerPixel))
   const seen = new Uint8Array(total)
-  const queue = new Int32Array(total)
+  const flood = floodFill(width, height)
+  const take = (index: number) => {
+    if (!windows[index] || seen[index]) return false
+    seen[index] = 1
+    return true
+  }
   for (let start = 0; start < total; start++) {
-    if (!windows[start] || seen[start] || manual?.[start]) continue
-    let head = 0, tail = 1
-    let x0 = width, y0 = height, x1 = 0, y1 = 0
-    queue[0] = start
-    seen[start] = 1
-    const add = (index: number) => {
-      if (!windows[index] || seen[index]) return
-      seen[index] = 1
-      queue[tail++] = index
-    }
-    while (head < tail) {
-      const index = queue[head++]
-      const x = index % width, y = (index - x) / width
-      x0 = Math.min(x0, x); x1 = Math.max(x1, x)
-      y0 = Math.min(y0, y); y1 = Math.max(y1, y)
-      if (x > 0) add(index - 1)
-      if (x < width - 1) add(index + 1)
-      if (y > 0) add(index - width)
-      if (y < height - 1) add(index + width)
-    }
+    // A painted one is not looked at, but it may be part of one that starts elsewhere
+    const area = manual?.[start] ? null : flood(start, take)
+    if (!area) continue
+    const { cells, x0, y0, x1, y1 } = area
     const across = x1 - x0 + 1 < y1 - y0 + 1
     const length = Math.max(x1 - x0, y1 - y0) + 1
     if (length * metersPerPixel < DOOR.min || length * metersPerPixel > DOOR.max || length < 1.3 * (Math.min(x1 - x0, y1 - y0) + 1)) continue
@@ -415,9 +384,9 @@ export function interiorWindowsToDoors(pixels: DetectedPixels, isRoom: (area: nu
     const one = side(-1), other = side(1)
     // Checked here for this gap alone: once it is a door it may touch a real one
     if (!one || !other || one === other || runsAlongWall(pixels, { x0, y0, x1, y1 })) continue
-    for (let i = 0; i < tail; i++) {
-      windows[queue[i]] = structural[queue[i]] = 0
-      doorways[queue[i]] = 1
+    for (const index of cells) {
+      windows[index] = structural[index] = 0
+      doorways[index] = 1
     }
   }
 }
@@ -430,37 +399,25 @@ export function trimOpenings(pixels: DetectedPixels): void {
   const { width, height, metersPerPixel, structural, windows, doorways, manual } = pixels
   const total = width * height
   const depth = Math.max(3, Math.round(WALL_DEPTH / metersPerPixel))
-  const queue = new Int32Array(total)
+  const flood = floodFill(width, height)
   for (const mask of [windows, doorways]) {
     const seen = new Uint8Array(total)
+    const take = (index: number) => {
+      if (!mask[index] || seen[index] || manual?.[index]) return false
+      seen[index] = 1
+      return true
+    }
     for (let start = 0; start < total; start++) {
-      if (!mask[start] || seen[start] || manual?.[start]) continue
-      let head = 0, tail = 1
-      let x0 = width, y0 = height, x1 = 0, y1 = 0
-      queue[0] = start
-      seen[start] = 1
-      const add = (index: number) => {
-        if (!mask[index] || seen[index] || manual?.[index]) return
-        seen[index] = 1
-        queue[tail++] = index
-      }
-      while (head < tail) {
-        const index = queue[head++]
-        const x = index % width, y = (index - x) / width
-        x0 = Math.min(x0, x); x1 = Math.max(x1, x)
-        y0 = Math.min(y0, y); y1 = Math.max(y1, y)
-        if (x > 0) add(index - 1)
-        if (x < width - 1) add(index + 1)
-        if (y > 0) add(index - width)
-        if (y < height - 1) add(index + width)
-      }
+      const area = flood(start, take)
+      if (!area) continue
+      const { cells, x0, y0, x1, y1 } = area
       const across = x1 - x0 < y1 - y0
       const slices = new Map<number, number[]>()
-      for (let i = 0; i < tail; i++) {
-        const x = queue[i] % width, along = across ? (queue[i] - x) / width : x
+      for (const index of cells) {
+        const x = index % width, along = across ? (index - x) / width : x
         const slice = slices.get(along)
-        if (slice) slice.push(queue[i])
-        else slices.set(along, [queue[i]])
+        if (slice) slice.push(index)
+        else slices.set(along, [index])
       }
       const thickest = Math.max(...[...slices.values()].map(slice => slice.length))
       const step = across ? 1 : width
@@ -486,29 +443,16 @@ export function trimOpenings(pixels: DetectedPixels): void {
 export function dropDoorsAlongWalls(pixels: DetectedPixels): void {
   const { width, height, doorways, manual } = pixels
   const total = width * height
-  const queue = new Int32Array(total)
   const seen = new Uint8Array(total)
+  const flood = floodFill(width, height)
+  const take = (index: number) => {
+    if (!doorways[index] || seen[index]) return false
+    seen[index] = 1
+    return true
+  }
   for (let start = 0; start < total; start++) {
-    if (!doorways[start] || seen[start] || manual?.[start]) continue
-    let head = 0, tail = 1
-    let x0 = width, y0 = height, x1 = 0, y1 = 0
-    queue[0] = start
-    seen[start] = 1
-    const add = (index: number) => {
-      if (!doorways[index] || seen[index]) return
-      seen[index] = 1
-      queue[tail++] = index
-    }
-    while (head < tail) {
-      const index = queue[head++]
-      const x = index % width, y = (index - x) / width
-      x0 = Math.min(x0, x); x1 = Math.max(x1, x)
-      y0 = Math.min(y0, y); y1 = Math.max(y1, y)
-      if (x > 0) add(index - 1)
-      if (x < width - 1) add(index + 1)
-      if (y > 0) add(index - width)
-      if (y < height - 1) add(index + width)
-    }
-    if (runsAlongWall(pixels, { x0, y0, x1, y1 })) for (let i = 0; i < tail; i++) doorways[queue[i]] = 0
+    // A painted one is not looked at, but it may be part of one that starts elsewhere
+    const area = manual?.[start] ? null : flood(start, take)
+    if (area && runsAlongWall(pixels, area)) for (const index of area.cells) doorways[index] = 0
   }
 }

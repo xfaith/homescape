@@ -46,6 +46,10 @@ A PDF can come from anyone:
 - `model/floorPlanEditor.ts` owns the correction sessions, one per home and floor: rooms, exclusions, mask, painted edits, undo steps, tools and generation options. The UI reads and writes this store directly and keeps no second copy.
 - `model/floorPlanGuide.ts` holds the pure changes of a session (`withDetection`, `remembered`, `undone`) and what is outdated.
 - `model/floorPlanRegions.ts` compares and moves detected regions; `model/floorPlanDetection.ts` detects them (`detectPixels`, without any browser function), `model/floorPlanDetector.ts` runs that in the background, `model/floorPlanPolarity.ts` handles light walls and `model/floorPlanAuto.ts` ranks results; `model/floorPlanImport.ts` turns them into native rooms and items.
+- `detectPixels` is a list of steps, and their order matters: walls and first guesses (`floorPlanScan.ts`), doors with a symbol (`floorPlanDoors.ts`), corrections of the guesses (`floorPlanCleanup.ts`), rooms (`floorPlanRooms.ts`) and the mask (`floorPlanMask.ts`). `floorPlanOutlines.ts` fills outlined walls before that.
+- `buildFloorPlanImport` puts the rooms on a grid (`floorPlanGrid.ts`), moves its lines to the walls (`floorPlanLines.ts`) and places doors and windows (`floorPlanOpenings.ts`).
+- `floorPlanMask.ts` is the only place that writes or reads mask colors: the mask is stored as an image, so they are data.
+- `floorPlanFlood.ts` finds connected cells. It visits them in a fixed order that some results depend on. The searches in `floorPlanOutlines.ts` (stops at the edge of the image), `floorPlanGaps.ts` (ways out) and `absorbLeftovers` (counts steps) work differently and do not use it.
 - `model/floorPlanProject.ts` is the saved format, `model/floorPlanDrafts.ts` the browser storage.
 - `model/units.ts` owns the meters or feet setting, and the display and reading of lengths.
 - `ui/FloorPlanDetection.tsx` runs detection and shows the surfaces of the last two steps. `ui/FloorPlanWorkspace.tsx`, `ui/ScaleCalibration.tsx` and `ui/ReferenceImageEditor.tsx` are the large surfaces; they share pan, zoom and pinch (`ui/useFloorPlanViewport.ts`).
@@ -242,7 +246,7 @@ Generated doors are selectable before committing the native layout. The inspecto
 
 ### Wall positions
 
-`floorPlanImport.ts` decides on a grid of about 10 cm cells which rooms touch where. It closes walls between rooms and puts small offsets on shared lines. `floorPlanLines.ts > exactPartition` then moves the lines to their exact places:
+`floorPlanGrid.ts` decides on a grid of about 10 cm cells which rooms touch where. It closes walls between rooms and puts small offsets on shared lines. `floorPlanLines.ts > exactPartition` then moves the lines to their exact places:
 
 - A wall between two rooms goes to its middle. An outer wall goes half a native wall (`WALL_IN`) outside the room's inner face, so the room inside has its real size. Outdoor spaces have no wall there, so they end where they were drawn. The median over all rows of a wall counts, and a few stray rows do not move it.
 - Walls that touch stay on one line, so no steps appear. Walls of one grid line that do not touch get their own lines when they differ by more than 8 cm.

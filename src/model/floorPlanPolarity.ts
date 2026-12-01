@@ -26,8 +26,7 @@ export interface Background {
   lines: number
 }
 
-/** Of one pixel (0 to 255); `i` is its first byte */
-export const brightness = (pixels: Pixels, i: number) => pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114
+const brightness = (pixels: Pixels, i: number) => pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114
 
 /**
  * The most common brightness is the background. A photo of a dark floor is spread over many shades and a plan with dark
@@ -92,6 +91,13 @@ export function darkOnLight(pixels: Pixels, { level, lines }: Pick<Background, '
 /** The image with dark walls on a light background, which is what everything else expects */
 export const darkWalls = (pixels: Pixels, wallColor: 'dark' | 'light' | undefined, background = analyzeBackground(pixels)): Pixels =>
   (wallColor !== 'dark' && (wallColor === 'light' || background.dark) ? darkOnLight(pixels, background) : pixels)
+
+/** Brightness of every pixel (0 to 255) */
+export function brightnessOf(pixels: Pixels): Float32Array {
+  const result = new Float32Array(pixels.length / 4)
+  for (let i = 0; i < result.length; i++) result[i] = brightness(pixels, i * 4)
+  return result
+}
 
 const known = new WeakMap<HTMLCanvasElement, Background>()
 

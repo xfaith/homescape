@@ -1,6 +1,6 @@
 import type { DetectedPixels } from './floorPlanCleanup'
 import type { DetectionInput } from './floorPlanDetection'
-import { brightness, darkWalls } from './floorPlanPolarity'
+import { brightnessOf, darkWalls } from './floorPlanPolarity'
 
 /*
  * Doors by their symbol: the open leaf and the quarter circle it swings along. The width of a gap alone does not tell a
@@ -313,10 +313,7 @@ export function doorSymbolReader({ pixels, width, height, widthM }: DetectionInp
   const slack = slackOf(metersPerPixel)
   let matchers: { open: ReturnType<typeof symbolMatcher>; ajar: ReturnType<typeof ajarMatcher> } | undefined
   const prepare = () => {
-    const walls = darkWalls(pixels, wallColor)
-    const gray = new Float32Array(width * height)
-    for (let i = 0; i < gray.length; i++) gray[i] = brightness(walls, i * 4)
-    const ink = findInk(gray, width, height, inkRadius(metersPerPixel))
+    const ink = findInk(brightnessOf(darkWalls(pixels, wallColor)), width, height, inkRadius(metersPerPixel))
     return { open: symbolMatcher(ink, width, height, 2 * slack, slack), ajar: ajarMatcher(ink, width, height, slack) }
   }
   return {

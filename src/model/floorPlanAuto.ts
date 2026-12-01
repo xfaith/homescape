@@ -1,4 +1,6 @@
-import { DETECTION_PRESETS, DOORWAY_RGB, type DetectedRoom, type DetectionPreset, type PixelDetection } from './floorPlanDetection'
+import { DETECTION_PRESETS, type DetectedRoom, type DetectionPreset, type PixelDetection } from './floorPlanDetection'
+import { floodFill } from './floorPlanFlood'
+import { isDoorCell } from './floorPlanMask'
 import { regionRuns } from './floorPlanRegions'
 
 /*
@@ -52,29 +54,16 @@ export interface DetectionMeasures {
 /** Measures of one result; runs where the detection ran, since it looks at every pixel */
 export function measureDetection({ rooms, mask, width, height, skippedAt, closets = 0, widthM }: PixelDetection): DetectionMeasures {
   const total = width * height
-  const queue = new Int32Array(total)
   const seen = new Uint8Array(total)
+  const search = floodFill(width, height)
   const wall = (i: number) => mask[i * 4 + 3] > 0
   const wallAt = (x: number, y: number) => x >= 0 && y >= 0 && x < width && y < height && wall(y * width + x)
-  const flood = (start: number, walls: boolean) => {
-    let head = 0, tail = 0
-    const add = (i: number) => {
-      if (!seen[i] && wall(i) === walls) {
-        seen[i] = 1
-        queue[tail++] = i
-      }
-    }
-    add(start)
-    while (head < tail) {
-      const i = queue[head++]
-      const x = i % width
-      if (x > 0) add(i - 1)
-      if (x < width - 1) add(i + 1)
-      if (i >= width) add(i - width)
-      if (i < total - width) add(i + width)
-    }
-    return tail
-  }
+  /** Size of the area around a cell, of walls or of everything else */
+  const flood = (start: number, walls: boolean) => search(start, i => {
+    if (seen[i] || wall(i) !== walls) return false
+    seen[i] = 1
+    return true
+  })?.cells.length ?? 0
   let outside = 0
   for (let x = 0; x < width; x++) outside += flood(x, false) + flood(total - 1 - x, false)
   for (let y = 0; y < height; y++) outside += flood(y * width, false) + flood(y * width + width - 1, false)
@@ -103,11 +92,7 @@ export function measureDetection({ rooms, mask, width, height, skippedAt, closet
   // Door cells next to a room, up to the depth of a wall away; one door wide enough to walk through is enough
   const meters = widthM / width
   const depth = Math.ceil(DOOR_DEPTH / meters)
-  const doorCell = (x: number, y: number) => {
-    if (x < 0 || y < 0 || x >= width || y >= height) return false
-    const i = (y * width + x) * 4
-    return mask[i + 3] > 0 && DOORWAY_RGB.every((value, channel) => mask[i + channel] === value)
-  }
+  const doorCell = (x: number, y: number) => x >= 0 && y >= 0 && x < width && y < height && isDoorCell(mask, y * width + x)
   const hasDoor = (room: PixelDetection['rooms'][number]) => {
     let cells = 0
     for (const [x, y, w, h] of regionRuns(room.regionPath)) {

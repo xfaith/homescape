@@ -17,7 +17,7 @@
 - Reference images and correction sessions are keyed by home and level and saved as drafts in the browser (IndexedDB). Never relax the data safety rules in `docs/floor-plan-workspace.md`: no write before a successful read, never overwrite unreadable, newer or another tab's data, and check everything that is read back.
 - Detection runs in a worker: no browser functions in the code it uses. Check the image revision and the scale before using a result.
 - Detecting again must keep the user's corrections, be one undo step and replace nothing until it succeeded.
-- Keep detection in `model/floorPlanDetection.ts`, native layout conversion in `model/floorPlanImport.ts`, and presentation in `ui/`.
+- Keep detection in `model/floorPlanDetection.ts` and native layout conversion in `model/floorPlanImport.ts`, with their steps in the files they use, and presentation in `ui/`. Write and read mask colors only in `model/floorPlanMask.ts`.
 - Keep generated-door edits and pre-generation validation in `model/floorPlanReview.ts`; UI controls must not duplicate native placement rules.
 - Store corrections in normalized image coordinates. Viewport fit, pan and zoom must never alter image-to-world geometry.
 - Use `model/floorPlanCoordinates.ts` for image/world/viewport transforms; do not duplicate those formulas in UI code.
