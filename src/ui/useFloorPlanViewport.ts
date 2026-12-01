@@ -36,6 +36,8 @@ interface Options {
  */
 export function useFloorPlanViewport({ aspect, image, dragPan, onPinch }: Options) {
   const viewport = useRef<HTMLDivElement>(null)
+  /** For what lies over the top of the viewport, if anything: the plan is fitted and shown below it. Its size may change without a new fit. */
+  const cover = useRef<HTMLDivElement>(null)
   const [transform, setTransform] = useState<ViewportTransform>({ x: 0, y: 0, scale: 1 })
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [panMode, setPanMode] = useState(false)
@@ -48,14 +50,18 @@ export function useFloorPlanViewport({ aspect, image, dragPan, onPinch }: Option
   const boardHeight = BOARD_WIDTH / positive(aspect)
   const lastSize = useRef({ width: 0, height: 0 })
 
+  /** How much of the viewport's top is covered (px) */
+  const covered = useCallback(() => Math.max(0, (cover.current?.getBoundingClientRect().bottom ?? 0) - (viewport.current?.getBoundingClientRect().top ?? 0)), [])
+
   const fit = useCallback(() => {
     const node = viewport.current
     if (!node) return
-    const box = node.getBoundingClientRect()
+    const box = node.getBoundingClientRect(), top = covered()
     lastSize.current = { width: box.width, height: box.height }
     setSize(lastSize.current)
-    setTransform(fitFloorPlan(box, { width: BOARD_WIDTH, height: boardHeight }, 36))
-  }, [boardHeight])
+    const fitted = fitFloorPlan({ width: box.width, height: box.height - top }, { width: BOARD_WIDTH, height: boardHeight }, 36)
+    setTransform({ ...fitted, y: fitted.y + top })
+  }, [boardHeight, covered])
 
   useEffect(() => {
     const node = viewport.current
@@ -70,32 +76,33 @@ export function useFloorPlanViewport({ aspect, image, dragPan, onPinch }: Option
     return () => observer.disconnect()
   }, [fit, image])
 
-  /** Centers a part of the image and zooms in on it, with some of its surroundings. `covered`: pixels hidden by other surfaces. */
-  const showArea = useCallback((area: { x: number; y: number; width: number; height: number }, covered = { top: 0, bottom: 0 }) => {
+  /** Centers a part of the image and zooms in on it, with some of its surroundings */
+  const showArea = useCallback((area: { x: number; y: number; width: number; height: number }) => {
     const node = viewport.current
     if (!node) return
-    const box = node.getBoundingClientRect()
-    // At least a narrow strip, so a tall panel never turns the size negative
-    const height = Math.max(80, box.height - covered.top - covered.bottom)
+    const box = node.getBoundingClientRect(), top = covered()
+    // At least a narrow strip, so the size never turns negative
+    const height = Math.max(80, box.height - top)
     const scale = Math.max(0.05, Math.min(4, (box.width * 0.5) / positive(area.width * BOARD_WIDTH), (height * 0.5) / positive(area.height * boardHeight)))
     setTransform({
       x: box.width / 2 - (area.x + area.width / 2) * BOARD_WIDTH * scale,
-      y: covered.top + height / 2 - (area.y + area.height / 2) * boardHeight * scale,
+      y: top + height / 2 - (area.y + area.height / 2) * boardHeight * scale,
       scale,
     })
-  }, [boardHeight])
+  }, [boardHeight, covered])
 
   /** Moves the view only as far as needed to show a point (normalized), away from its edges and from what covers its top (px) */
-  const reveal = useCallback((point: Point2, top = 0) => {
+  const reveal = useCallback((point: Point2) => {
     const node = viewport.current
     if (!node) return
+    const top = covered()
     setTransform(previous => {
       const x = previous.x + point.x * BOARD_WIDTH * previous.scale, y = previous.y + point.y * boardHeight * previous.scale
       const margin = Math.min(60, node.clientWidth / 4, node.clientHeight / 4)
       const dx = Math.max(0, margin - x) - Math.max(0, x - (node.clientWidth - margin)), dy = Math.max(0, top + margin - y) - Math.max(0, y - (node.clientHeight - margin))
       return dx || dy ? { ...previous, x: previous.x + dx, y: previous.y + dy } : previous
     })
-  }, [boardHeight])
+  }, [boardHeight, covered])
 
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
@@ -224,6 +231,7 @@ export function useFloorPlanViewport({ aspect, image, dragPan, onPinch }: Option
     pinch,
     fit,
     zoomCenter,
+    cover,
     showArea,
     reveal,
     /** Style of the board element: the image's proportions under the viewport transform */

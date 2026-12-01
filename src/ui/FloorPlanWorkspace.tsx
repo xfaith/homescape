@@ -95,7 +95,6 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
   const [draft, setDraft] = useState<BoundaryEdit | null>(null)
   const stroke = useRef<BoundaryEdit | null>(null)
   const pressed = useRef<Point2 | null>(null)
-  const toolbar = useRef<HTMLDivElement>(null)
   const tools = useWheelScrollX<HTMLDivElement>()
   const surface = useSurfaceFocus<HTMLElement>()
   const isWide = useWide(), panelOpen = usePanel(s => s.open), sheet = usePanel(s => s.sheet)
@@ -111,19 +110,15 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
 
   // View transforms affect presentation only. All edits remain normalized to
   // the source image so fitting, panning and zooming cannot change generation.
-  const { viewport, boardHeight, boardStyle, handlers, panMode, setPanMode, panning, pinch, fit, zoomCenter, showArea, reveal, transform, size } = useFloorPlanViewport({
+  const { viewport, cover, boardHeight, boardStyle, handlers, panMode, setPanMode, panning, pinch, fit, zoomCenter, showArea, reveal, transform, size } = useFloorPlanViewport({
     aspect: plan.aspect, image: plan.image, dragPan: tool === 'select' ? 'touch' : 'none', onPinch: cancelStroke,
   })
   // The overlay uses the image's own proportions, so room labels and strokes are not stretched on wide or tall plans.
   const yScale = boardHeight / 1000
 
-  /** How much of the plan's view the toolbar covers (wide screens) */
-  const covered = useCallback(() => Math.max(0, (toolbar.current?.getBoundingClientRect().bottom ?? 0) - (viewport.current?.getBoundingClientRect().top ?? 0)), [viewport])
-
   useEffect(() => {
-    if (!focus) return
-    showArea(focus.area, { top: covered(), bottom: 0 })
-  }, [focus, showArea, covered])
+    if (focus) showArea(focus.area)
+  }, [focus, showArea])
 
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
@@ -212,7 +207,7 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
       const step = (CURSOR_STEP * (event.shiftKey ? CURSOR_FAST : 1)) / transform.scale
       const next = { x: Math.max(0, Math.min(1, cursor.x + arrow[0] * step / BOARD_WIDTH)), y: Math.max(0, Math.min(1, cursor.y + arrow[1] * step / boardHeight)) }
       setCursor(next)
-      reveal(next, covered())
+      reveal(next)
       if (stroke.current && byKeyboard.current) setDraft(strokeTo(stroke.current, next))
     } else if (event.key === 'Enter' && !event.repeat) {
       event.preventDefault()
@@ -237,7 +232,7 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
 
   return (
     <section ref={surface} tabIndex={-1} style={{ outline: 'none' }} data-night={night} className="pointer-events-auto fixed inset-0 z-[25] bg-ground/98 text-ink lg:right-(--panel)" aria-label={t('2D floor plan workspace')} aria-busy={busy}>
-      <div ref={toolbar} data-floor-plan-toolbar className="absolute inset-x-3 top-16 z-10 flex items-center gap-1 rounded-2xl border border-line bg-card/95 p-2 shadow-xl backdrop-blur lg:left-5 lg:right-5">
+      <div ref={cover} data-floor-plan-toolbar className="absolute inset-x-3 top-16 z-10 flex items-center gap-1 rounded-2xl border border-line bg-card/95 p-2 shadow-xl backdrop-blur lg:left-5 lg:right-5">
         {/* One row to swipe on narrow screens, so the plan keeps its space */}
         <div ref={tools} data-wheel-row="floor-plan-tools" role="group" aria-label={t('2D floor plan editor')} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] *:shrink-0 lg:flex-wrap lg:overflow-visible">
         <strong className="mr-2 hidden px-2 text-sm lg:block">{t('2D floor plan editor')}</strong>
@@ -379,7 +374,8 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
         </p>}
         {rooms === null && !busy && picking === 'off' && <p className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-xl bg-card/95 px-4 py-3 text-sm text-ink-2 shadow">{t('Run Detect rooms in the side panel to start correcting walls, doors and windows.')}</p>}
         {tool === 'outdoor' && <p className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 rounded-full bg-lime-100/95 px-4 py-2 text-xs text-lime-950 shadow">{t('Trace a closed outdoor boundary. The enclosed region defaults to a roofless patio; select it to change it to garden or lawn.')}</p>}
-        <p role="status" data-keyboard-hint={keyboardHint ? '' : undefined} className={`pointer-events-none absolute bottom-4 left-1/2 w-max max-w-[92%] -translate-x-1/2 rounded-2xl px-4 py-2 text-center text-xs shadow ${keyboardHint ? 'bg-brand font-semibold text-white' : 'bg-card/90 text-ink-2 pointer-coarse:hidden'}`}>
+        {/* The help for the mouse would cover the plan on narrow screens. Only hidden from view, so the same element can announce the keyboard hints. */}
+        <p role="status" data-plan-hint data-keyboard-hint={keyboardHint ? '' : undefined} className={`pointer-events-none absolute bottom-4 left-1/2 w-max max-w-[92%] -translate-x-1/2 rounded-2xl px-4 py-2 text-center text-xs shadow ${keyboardHint ? 'bg-brand font-semibold text-white' : 'bg-card/90 text-ink-2 max-lg:sr-only pointer-coarse:sr-only'}`}>
           {keyboardHint ?? t('Wheel or pinch to zoom · drag with the hand tool, middle button or Space to pan')}
         </p>
       </div>

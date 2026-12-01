@@ -1952,7 +1952,8 @@ await studio.close()
   const smallShown = await answered('closed') && /too small/.test(await card.innerText())
   await askClick(110, 450)
   const wallShown = await answered('wall')
-  await askClick(40, 850)
+  // At the bottom right: the explanation of the wall is open at the bottom left
+  await askClick(1160, 850)
   const outsideShown = await answered('outside')
   report(smallShown && wallShown && outsideShown && await asker.locator('[data-gap-marker]').count() === 0 && (await askSession()).selected === null, 'closed areas, walls and places outside are explained without marking gaps')
   await card.locator('[data-area-close]').click()
@@ -2049,6 +2050,23 @@ await studio.close()
   })
   await keys.waitForFunction(() => Object.values(window.__homescape.floorPlan().sessions)[0]?.rooms?.length === 1)
   await settled()
+  await keys.getByTitle('Fit to view').click()
+  await keys.waitForTimeout(200)
+  const boardNow = () => keys.evaluate(() => {
+    const rect = query => { const box = document.querySelector(query).getBoundingClientRect(); return { left: box.left, top: box.top, right: box.right, bottom: box.bottom, width: box.width } }
+    const board = rect('[data-floor-plan-overlay]')
+    return { board, below: rect('[data-floor-plan-toolbar]').bottom, corners: [[board.left + 3, board.top + 3], [board.right - 3, board.top + 3], [board.left + 3, board.bottom - 3], [board.right - 3, board.bottom - 3]].every(([x, y]) => Boolean(document.elementFromPoint(x, y)?.closest('[data-floor-plan-workspace]'))) }
+  })
+  const fitted = await boardNow()
+  const aimX = fitted.board.left + fitted.board.width * .3, aimY = fitted.board.top + 100
+  await keys.mouse.move(aimX, aimY)
+  await keys.mouse.wheel(0, -300)
+  await keys.waitForTimeout(300)
+  const zoomed = (await boardNow()).board
+  const grown = zoomed.width / fitted.board.width
+  const drift = Math.hypot(zoomed.left - (aimX - (aimX - fitted.board.left) * grown), zoomed.top - (aimY - (aimY - fitted.board.top) * grown))
+  report(fitted.board.top >= fitted.below && fitted.board.bottom <= 900 && fitted.corners && grown > 1.05 && drift < 1, `on a wide screen the fitted plan is below the tools, and the wheel zooms at the pointer (${Math.round(fitted.board.top - fitted.below)} px below, off by ${drift.toFixed(2)} px)`)
+  await keys.getByTitle('Fit to view').click()
   const plan = keys.locator('[data-floor-plan-overlay]'), mark = keys.locator('[data-plan-cursor]'), hint = keys.locator('[data-keyboard-hint]')
   const at = async () => (await mark.getAttribute('data-plan-cursor')).split(' ').map(Number)
   /** Moves the cursor to a place of the drawing with the arrow keys */
@@ -2172,10 +2190,13 @@ await studio.close()
     const bar = rect('[data-floor-plan-toolbar]'), view = rect('[data-floor-plan-workspace]'), board = rect('[data-floor-plan-overlay]'), leave = [...document.querySelectorAll('[data-floor-plan-toolbar] > button')].at(-1)
     const tools = document.querySelector('[data-wheel-row="floor-plan-tools"]'), out = leave.getBoundingClientRect()
     const shown = (x, y) => Boolean(document.elementFromPoint(x, y)?.closest('[data-floor-plan-workspace]'))
+    // Clicks go through the help text, so only its place shows whether it covers the plan
+    const help = rect('[data-plan-hint]')
+    const helpClear = help.width <= 1 || help.top >= board.bottom || help.bottom <= board.top
     return {
       bar: Math.round(bar.height), scrolls: tools.scrollWidth > tools.clientWidth + 100, leave: leave.contains(document.elementFromPoint(out.x + out.width / 2, out.y + out.height / 2)) && out.right <= innerWidth,
       apart: view.top >= bar.bottom, fits: board.top >= view.top - 1 && board.bottom <= view.bottom + 1 && board.left >= -1 && board.right <= innerWidth + 1,
-      uncovered: shown(board.left + 4, board.top + 4) && shown(board.right - 4, board.bottom - 4), view: Math.round(view.height),
+      uncovered: shown(board.left + 4, board.top + 4) && shown(board.right - 4, board.bottom - 4) && helpClear, view: Math.round(view.height),
     }
   })
   await keys.getByTitle('Fit to view').evaluate(node => node.click())

@@ -478,9 +478,11 @@ if (spot) {
   if (await sheet.isVisible().catch(() => false)) await sheet.click()
   await phone.locator('[data-sample-plan]').click()
   await phone.locator('[data-image-next]').click()
-  // Without a scale the calibration opens first
-  await phone.getByRole('button', { name: 'Cancel', exact: true }).click({ timeout: 3000 }).catch(() => {})
-  await phone.locator('[data-reference-plan] [data-guide-step="scale"]').click()
+  // Without a scale the calibration opens first, and the editor only opens with one
+  await phone.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await phone.locator('#reference-width').fill('12 m')
+  await phone.locator('#reference-width').press('Enter')
+  await phone.locator('[data-continue-detect]').click()
   const row = phone.locator('[data-wheel-row="floor-plan-tools"]')
   await row.waitFor()
   const before = await row.evaluate((el) => ({ left: el.scrollLeft, over: el.scrollWidth - el.clientWidth }))
