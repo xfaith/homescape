@@ -41,7 +41,7 @@ const MAX_ASPECT = 20_000
 const PNG_PREFIX = 'data:image/png;base64,'
 
 export type PlanData = Pick<ReferencePlan, 'name' | 'aspect' | 'width' | 'scaleSource' | 'measurements' | 'step' | 'scaleDraft' | 'imageDraft' | 'cornerDraft' | 'x' | 'z' | 'rotation' | 'opacity' | 'toSource'> & { imageWidth: number; imageHeight: number }
-export type SessionData = Omit<FloorPlanEditorSession, 'history' | 'selectedRoom' | 'tool'>
+export type SessionData = Omit<FloorPlanEditorSession, 'history' | 'future' | 'selectedRoom' | 'tool'>
 
 export interface ProjectData {
   app: typeof APP
@@ -64,7 +64,7 @@ export function projectData(plan: ReferencePlan, session: FloorPlanEditorSession
   const { name, aspect, width, scaleSource, measurements, step, scaleDraft, imageDraft, cornerDraft, x, z, rotation, opacity, toSource } = plan
   let saved: SessionData | null = null
   if (session) {
-    const { history: _history, selectedRoom: _selected, tool: _tool, ...rest } = session
+    const { history: _history, future: _future, selectedRoom: _selected, tool: _tool, ...rest } = session
     saved = rest
   }
   return readProject({
@@ -112,6 +112,7 @@ const readAdjustment = (value: unknown): ImageAdjustment => {
   return {
     turns: Math.round(number(raw.turns, 0, 3)),
     angle: number(raw.angle, -45, 45),
+    mirror: raw.mirror === undefined ? false : flag(raw.mirror),
     crop: { x, y, w: number(crop.w, MIN_CROP / 2, 1.0001 - x), h: number(crop.h, MIN_CROP / 2, 1.0001 - y) },
   }
 }

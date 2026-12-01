@@ -92,7 +92,7 @@ the built files to `/config/www/homescape` and add a Webpage dashboard. Both way
 
 ### Standalone or for development
 
-Requires Node.js 20 or newer.
+Requires Node.js 22.13 or newer.
 
 ```bash
 npm install

@@ -20,8 +20,12 @@ export type ScaleSource = 'none' | 'estimated' | 'typed' | 'measured'
 /** Steps of the floor plan guide (floorPlanGuide.ts) */
 export type GuideStep = 'image' | 'scale' | 'detect' | 'review'
 
-/** A pending change of the image: quarter turns clockwise, then degrees, then a crop normalized to the turned image */
+/**
+ * A pending change of the image: first mirrored left to right, then quarter turns clockwise, then degrees, then a crop
+ * normalized to the turned image
+ */
 export interface ImageAdjustment {
+  mirror: boolean
   turns: number
   angle: number
   crop: { x: number; y: number; w: number; h: number }

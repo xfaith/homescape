@@ -1,19 +1,22 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { t, tn } from '@/i18n'
 import { applyReferenceScale } from '@/model/floorPlanCalibration'
-import { keepBeforeRemoving, placeProject, requestPersistence, useDraftStatus } from '@/model/floorPlanDrafts'
+import { keepBeforeRemoving, useDraftStatus } from '@/model/floorPlanDrafts'
 import { useFloorPlanEditor } from '@/model/floorPlanEditor'
-import { readProjectFile } from '@/model/floorPlanProject'
 import { activeHomeId, activeLevel, useLayout } from '@/model/layoutStore'
 import { MAX_REFERENCE_WIDTH, MIN_REFERENCE_WIDTH, referenceKey, useReferencePlan, type ReferencePlan } from '@/model/referencePlan'
 import { formatLength, useUnits } from '@/model/units'
-import { errorText, UserError } from '@/model/userError'
 import { useView } from '@/scene/camera'
+import { useNight } from '@/scene/useNight'
 import { FloorPlanDetection } from './FloorPlanDetection'
 import { DraftStatusLine, DraftStorageNote, OtherDrafts, SaveProject } from './FloorPlanDraft'
 import { FloorCheck, GuideSteps } from './FloorPlanGuide'
+import { PdfPagePicker } from './PdfPagePicker'
+import { PlanDropZone, PlanIntro, PlanUpload, PlanUploadMessages } from './PlanUpload'
+import { WIDE_PX } from './panelState'
 import { openStep } from './useFloorPlanGuide'
+import { usePlanUpload } from './usePlanUpload'
 import { LengthField, UnitPicker } from './LengthField'
 import { ReferenceImageEditor } from './ReferenceImageEditor'
 import { ScaleCalibration } from './ScaleCalibration'
@@ -30,72 +33,6 @@ function scaleText(plan: ReferencePlan) {
     case 'typed': return t('Scale from the typed width')
     case 'measured': return tn(plan.measurements.length, 'Scale from {count} measurement', 'Scale from {count} measurements')
   }
-}
-
-/** Upload of an image or a saved project. Replacing existing work asks first and keeps a copy of it. */
-function PlanUpload({ planKey, hasPlan }: { planKey: string; hasPlan: boolean }) {
-  const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState('')
-  const [waiting, setWaiting] = useState<File | null>(null)
-
-  const open = async (file: File) => {
-    setWaiting(null)
-    setBusy(true)
-    setFailed('')
-    // Only once the new file was opened: a file that cannot be read changes nothing
-    const keep = async () => {
-      try {
-        await keepBeforeRemoving(planKey)
-      } catch (error) {
-        console.warn(error)
-        throw new UserError(t('A copy of the current floor plan could not be kept, so nothing was replaced. Save a project file, then remove the floor plan.'))
-      }
-    }
-    try {
-      if (file.type === 'application/json' || /\.json$/i.test(file.name)) {
-        const project = await readProjectFile(file)
-        await keep()
-        placeProject(planKey, { ...project, plan: { ...project.plan, open: true } })
-      } else {
-        await useReferencePlan.getState().load(planKey, file, keep)
-      }
-      const layout = useLayout.getState()
-      if (referenceKey(activeHomeId(layout), activeLevel(layout)?.id ?? '') === planKey) useView.getState().setPlan(true)
-      void requestPersistence()
-    } catch (error) {
-      setFailed(errorText(error, t('This file could not be opened.')))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <div className="grid grid-cols-1 gap-2">
-      <input
-        type="file"
-        accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp,.json,application/json"
-        disabled={busy}
-        aria-label={t('Upload reference image')}
-        className="w-full cursor-pointer rounded-lg border border-line p-2 text-xs file:mr-3 file:min-h-9 file:cursor-pointer file:rounded-lg file:border-0 file:bg-brand file:px-4 file:font-medium file:text-white"
-        onChange={event => {
-          const file = event.target.files?.[0]
-          event.target.value = ''
-          if (!file) return
-          if (hasPlan) setWaiting(file)
-          else void open(file)
-        }}
-      />
-      <p className="text-[11px] text-ink-3">{t('PNG, JPEG or WebP image, or a saved project file')}</p>
-      {waiting && <div data-replace-plan role="alert" className="grid gap-2 rounded-lg border border-warn/60 p-2 text-xs">
-        <p>{t('Replace the current floor plan with {name}? A copy of it stays under Other saved drafts.', { name: waiting.name })}</p>
-        <div className="grid grid-cols-2 gap-2">
-          <button type="button" onClick={() => setWaiting(null)} className={secondary}>{t('Cancel')}</button>
-          <button type="button" data-replace-confirm onClick={() => void open(waiting)} className={secondary}>{t('Replace')}</button>
-        </div>
-      </div>}
-      {failed && <p role="alert" data-upload-error className="text-[11px] text-miss">{failed}</p>}
-    </div>
-  )
 }
 
 function ScalePanel({ planKey, plan }: { planKey: string; plan: ReferencePlan }) {
@@ -184,11 +121,24 @@ export function ReferencePlanControls() {
     const level = activeLevel(s)
     return level ? referenceKey(activeHomeId(s), level.id) : ''
   })
+  // A new floor starts without the messages of the last one
+  return planKey ? <FloorPlanControls key={planKey} planKey={planKey} /> : null
+}
+
+const wide = window.matchMedia(`(min-width: ${WIDE_PX}px)`)
+const onWidth = (changed: () => void) => {
+  wide.addEventListener('change', changed)
+  return () => wide.removeEventListener('change', changed)
+}
+
+function FloorPlanControls({ planKey }: { planKey: string }) {
+  const night = useNight()
+  const upload = usePlanUpload(planKey)
+  const isWide = useSyncExternalStore(onWidth, () => wide.matches)
   const plan = useReferencePlan(s => s.plans[planKey])
   const status = useDraftStatus(s => s.status[planKey])
   const planImage = plan?.image
   const image = useMemo(() => planImage?.toDataURL('image/png') ?? '', [planImage])
-  if (!planKey) return null
   const planId = plan ? `${planKey}:${plan.id}` : ''
 
   return (
@@ -196,7 +146,14 @@ export function ReferencePlanControls() {
       <span className="text-[13px] font-semibold text-ink">{t('Reference floor plan')}</span>
       {!plan && <p className="text-[11px] text-ink-3">{t('Turn a floor plan image into rooms: prepare the image, set its scale, detect rooms and review them.')}</p>}
       {/* Until the saved draft was read, an upload could end up in conflict with it */}
-      {!plan && status !== 'loading' && <PlanUpload planKey={planKey} hasPlan={false} />}
+      {!plan && status !== 'loading' && <><PlanUpload upload={upload} /><PlanIntro upload={upload} /></>}
+      {/* On narrow screens the large surface covers this panel */}
+      {isWide || !plan?.open ? <PlanUploadMessages upload={upload} /> : (upload.waiting || upload.failed) && createPortal(
+        <div data-night={night} data-upload-notice className="fixed inset-x-3 top-20 z-[60] grid gap-2 rounded-xl border border-line bg-card p-3 text-ink shadow-xl"><PlanUploadMessages upload={upload} /></div>,
+        document.body,
+      )}
+      {upload.pdf && <PdfPagePicker choice={upload.pdf} />}
+      {upload.dragging && <PlanDropZone hasPlan={Boolean(plan)} />}
 
       {plan && <>
         <p className="truncate text-[11px] text-ink-3">{plan.name}</p>
@@ -205,7 +162,7 @@ export function ReferencePlanControls() {
 
         {plan.step === 'image' && <div data-step-panel="image" className="grid grid-cols-1 gap-3">
           <FloorCheck planKey={planKey} />
-          <PlanUpload key={planId} planKey={planKey} hasPlan />
+          <PlanUpload upload={upload} />
           {!plan.open && <button type="button" onClick={() => openStep(planKey, 'scale')} className={primary}>{t('Continue')}</button>}
         </div>}
         {plan.step === 'scale' && <ScalePanel planKey={planKey} plan={plan} />}

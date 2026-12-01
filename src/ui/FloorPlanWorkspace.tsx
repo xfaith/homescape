@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
-import { Eraser, Eye, EyeOff, Focus, Hand, Info, Magnet, MousePointer2, RotateCcw, SquareDashed, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Eraser, Eye, EyeOff, Focus, Hand, Info, Magnet, MousePointer2, Redo2, SquareDashed, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { msg, t } from '@/i18n'
 import { positive, type Point2 } from '@/model/floorPlanCoordinates'
 import { isOutdoorSpace, spaceOf, type BoundaryEdit, type BoundaryTool, type DetectedRoom } from '@/model/floorPlanDetection'
@@ -44,6 +44,7 @@ interface Props {
   snap: boolean
   showWalls: boolean
   canUndo: boolean
+  canRedo: boolean
   busy?: boolean
   /** Shows a result that was not chosen yet: it can be looked at, not edited */
   readOnly?: boolean
@@ -63,6 +64,7 @@ interface Props {
   onAskClose: () => void
   onBoundary: (edit: BoundaryEdit) => void
   onUndo: () => void
+  onRedo: () => void
   onCancel: () => void
   onReturn: () => void
 }
@@ -71,7 +73,7 @@ const ACTIONS_WIDTH = 256
 /** Corner that the explanation of an area covers, with some space around it */
 const ANSWER_SIZE = { width: 330, height: 440 }
 
-export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom, tool, thicknessM, snap, showWalls, canUndo, busy = false, readOnly = false, focus, asked, actions, onTool, onThicknessM, onSnap, onShowWalls, onSelectRoom, onAsk, onAskClose, onBoundary, onUndo, onCancel, onReturn }: Props) {
+export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom, tool, thicknessM, snap, showWalls, canUndo, canRedo, busy = false, readOnly = false, focus, asked, actions, onTool, onThicknessM, onSnap, onShowWalls, onSelectRoom, onAsk, onAskClose, onBoundary, onUndo, onRedo, onCancel, onReturn }: Props) {
   const units = useUnits()
   // Rendered into the body, outside the app element that carries the theme
   const night = useNight()
@@ -107,9 +109,12 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
       // Typing in the side panel (a room name with spaces, a number field) keeps its normal keys
       if (isField(event.target)) return
       const mod = event.ctrlKey || event.metaKey
-      if (mod && event.key.toLowerCase() === 'z') {
+      const key = event.key.toLowerCase()
+      if (mod && (key === 'z' || key === 'y')) {
         event.preventDefault()
-        if (!event.shiftKey && !readOnly) onUndo()
+        if (readOnly || busy) return
+        if (key === 'y' || event.shiftKey) onRedo()
+        else onUndo()
       } else if (event.key === 'Escape') {
         // Esc first drops a stroke in progress, then the explanation, then leaves the workspace
         if (stroke.current) cancelStroke()
@@ -125,7 +130,7 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
     }
     window.addEventListener('keydown', down)
     return () => window.removeEventListener('keydown', down)
-  }, [onReturn, onUndo, onTool, onAskClose, asked, cancelStroke, rooms, readOnly, setPanMode])
+  }, [onReturn, onUndo, onRedo, onTool, onAskClose, asked, cancelStroke, rooms, readOnly, busy, setPanMode])
 
   // The SVG is stretched to the board with preserveAspectRatio="none", so
   // its rendered bounds are the authoritative image coordinate frame.
@@ -184,7 +189,8 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
         <button type="button" title={t('Fit to view')} aria-label={t('Fit to view')} onClick={fit} className="rounded-lg border border-line bg-surface p-2"><Focus size={15} /></button>
         <button type="button" title={t('Zoom in')} aria-label={t('Zoom in')} onClick={() => zoomCenter(1.25)} className="rounded-lg border border-line bg-surface p-2"><ZoomIn size={15} /></button>
         <button type="button" title={t('Zoom out')} aria-label={t('Zoom out')} onClick={() => zoomCenter(1 / 1.25)} className="rounded-lg border border-line bg-surface p-2"><ZoomOut size={15} /></button>
-        <button type="button" title={t('Undo')} aria-label={t('Undo')} disabled={!canUndo || busy || readOnly} onClick={onUndo} className="rounded-lg border border-line bg-surface p-2 disabled:opacity-40"><RotateCcw size={15} /></button>
+        <button type="button" title={t('Undo')} aria-label={t('Undo')} disabled={!canUndo || busy || readOnly} onClick={onUndo} className="rounded-lg border border-line bg-surface p-2 disabled:opacity-40"><Undo2 size={15} /></button>
+        <button type="button" title={t('Redo')} aria-label={t('Redo')} disabled={!canRedo || busy || readOnly} onClick={onRedo} className="rounded-lg border border-line bg-surface p-2 disabled:opacity-40"><Redo2 size={15} /></button>
         <button type="button" aria-pressed={showImage} title={t('Show reference image')} aria-label={t('Show reference image')} onClick={() => setShowImage(value => !value)} className="rounded-lg border border-line bg-surface p-2">{showImage ? <Eye size={15} /> : <EyeOff size={15} />}</button>
         <button type="button" aria-pressed={showWalls} onClick={() => onShowWalls(!showWalls)} className={`rounded-lg border px-2 py-2 text-xs ${showWalls ? 'border-brand bg-brand-50 text-brand' : 'border-line bg-surface'}`}>{t('Walls')}</button>
         <button type="button" aria-pressed={showRooms} onClick={() => setShowRooms(value => !value)} className={`rounded-lg border px-2 py-2 text-xs ${showRooms ? 'border-brand bg-brand-50 text-brand' : 'border-line bg-surface'}`}>{t('Rooms')}</button>

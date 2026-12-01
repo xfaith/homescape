@@ -1,6 +1,7 @@
 // Coordinate regression checks for the 2D workspace. `npm run dev` must be running first.
 import { chromium } from 'playwright'
 import { drawSample, sampleAccuracy, SAMPLE_STYLES } from './floor-plan-samples.mjs'
+import { hostilePdf, hugePicturePdf, japanesePdf, lockedPdf, makePdf, planPage, scannedPdf } from './floor-plan-pdf.mjs'
 
 const BASE = process.env.HOMESCAPE_URL ?? 'http://localhost:5190/'
 let failures = 0
@@ -36,6 +37,7 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   const guide = await import('/src/model/floorPlanGuide.ts')
   const planAreas = await import('/src/model/floorPlanAreas.ts')
   const planLines = await import('/src/model/floorPlanLines.ts')
+  const planSample = await import('/src/model/floorPlanSample.ts')
   const geometryModel = await import('/src/model/geometry.ts')
   const projects = await import('/src/model/floorPlanProject.ts')
   const near = (a, b, epsilon = 1e-9) => Math.abs(a - b) <= epsilon
@@ -238,6 +240,39 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
     check(loaded.canvas.width === 4096 && Math.max(working.width, working.height) === 2048 && again.canvas.width === loaded.canvas.width && again.canvas.height === loaded.canvas.height && referencePlan.workingImage(small) === small, `large uploads keep more pixels than the image in use, and reopen at the same size (${loaded.canvas.width} × ${loaded.canvas.height}, ${working.width} × ${working.height})`)
   }
 
+  // Mirroring flips what is on screen, whatever the turns, and twice is nothing
+  {
+    const start = { mirror: false, turns: 1, angle: 7.5, crop: { x: .1, y: .2, w: .5, h: .7 } }
+    const flipped = imageModel.mirrored(start)
+    const same = [[0, 0], [1, 0], [.3, .8]].every(([x, y]) => {
+      const before = projection.project(imageModel.adjustmentMatrix(1.6, start), { x, y }), after = projection.project(imageModel.adjustmentMatrix(1.6, flipped), { x: 1 - x, y })
+      return near(before.x, after.x, 1e-9) && near(before.y, after.y, 1e-9)
+    })
+    const twice = imageModel.mirrored(flipped)
+    check(same && imageModel.isAdjusted(imageModel.mirrored(imageModel.NO_ADJUSTMENT)) && !imageModel.isAdjusted(imageModel.mirrored(imageModel.mirrored(imageModel.NO_ADJUSTMENT))) && !twice.mirror && twice.turns === 1 && twice.angle === 7.5 && near(twice.crop.x, .1), 'mirroring flips a turned, straightened and cropped image as it is shown')
+    const mirrorMap = imageModel.adjustmentMatrix(2, imageModel.mirrored(imageModel.NO_ADJUSTMENT))
+    const flippedPaint = imageModel.renderImage(paint, mirrorMap, 200, 100)
+    const room = regions.remapRooms([{ id: 4, name: 'Den', x: .1, y: .2, width: .2, height: .3, widthM: 2, depthM: 1.5, area: 3, confidence: 1, labelX: .2, labelY: .35, regionPath: 'M100 200h200v300h-200Z' }], mirrorMap, { width: 10, aspect: 2 })[0]
+    check(pixel(flippedPaint, 190, 10) === '255,0,0' && pixel(flippedPaint, 10, 10) === '255,255,255' && near(room.x, .7, .002) && near(room.y, .2, .002) && near(room.width, .2, .002) && room.name === 'Den', 'a mirrored image and its rooms are on the other side, with their names')
+  }
+
+  // The sample plan: every room, door and window, with both kinds of units
+  for (const units of ['metric', 'imperial']) {
+    const file = await planSample.samplePlanFile(units)
+    const { canvas, aspect } = await referencePlan.decodeReference(file)
+    // Its margins are 1.5 m on each side
+    const plan = { image: canvas, width: planSample.SAMPLE_SIZE.w + 3, aspect, x: 0, z: 0, rotation: 0 }
+    const input = detection.readDetectionInput(plan)
+    const results = Object.entries(detection.DETECTION_PRESETS).map(([preset, options]) => {
+      const result = detection.detectPixels(input, options)
+      return { preset, result, measures: auto.measureDetection(result) }
+    })
+    const { result } = auto.rankDetections(results)[0]
+    const made = importer.buildFloorPlanImport(plan, result.rooms, new ImageData(result.mask, result.width, result.height), { doors: true, windows: true, adaptiveDoorWidths: true })
+    const count = kind => made.items.filter(item => item.kind === kind).length
+    check(file.type === 'image/png' && made.rooms.length === 6 && count('door') === 6 && count('window') === 4, `the sample plan is detected completely in ${units} units (${made.rooms.length} rooms, ${count('door')} doors, ${count('window')} windows)`)
+  }
+
   // Room edits survive a new detection
   const box = (id, x, y, w, h, more = {}) => ({ id, x: x / 1000, y: y / 1000, width: w / 1000, height: h / 1000, widthM: w / 100, depthM: h / 100, area: w * h / 10000, confidence: 1, labelX: (x + w / 2) / 1000, labelY: (y + h / 2) / 1000, regionPath: `M${x} ${y}h${w}v${h}h${-w}Z`, ...more })
   const earlier = [box(5, 0, 0, 400, 400, { name: 'Kitchen' }), box(7, 400, 0, 400, 400, { name: 'Terrace', spaceType: 'patio', typeSet: true }), box(8, 0, 400, 400, 400)]
@@ -295,6 +330,22 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   const undone = { ...second, ...guide.undone(second) }
   check(first.history.length === 0 && second.rooms[0].name === 'Den' && second.edits.length === 1 && undone.wallMask === 'data:a' && undone.rooms[0].name === 'Den' && undone.edits.length === 0 && undone.activeOptions.threshold === blank.options.threshold, 'detecting again keeps room edits and is one undo step with its own settings')
   check(guide.outdatedReasons(scaleNow, first).length === 0 && guide.outdatedReasons({ width: 12, aspect: 1 }, first).join() === 'scale' && guide.outdatedReasons(scaleNow, { ...first, options: { ...first.options, threshold: 1 } }).join() === 'settings' && guide.outdatedReasons(scaleNow, { ...first, wallMask: '' }).join() === 'image', 'each reason for an outdated result is told apart')
+  {
+    const back = { ...undone, ...guide.redone(undone) }
+    const none = guide.redone(second) === null && guide.undone({ ...second, history: [] }) === null
+    check(back.wallMask === second.wallMask && back.rooms === second.rooms && back.edits === second.edits && back.activeOptions === second.activeOptions && back.history.length === second.history.length && !back.future.length && none, 'redo brings back exactly what undo took away')
+    const store = editor.useFloorPlanEditor.getState()
+    const read = () => editor.useFloorPlanEditor.getState().sessions['redo-test']
+    store.save('redo-test', undone)
+    store.save('redo-test', { showWalls: false })
+    const kept = read().future.length
+    const scaledAgain = editor.rescaleSession(read(), { width: 10, aspect: 1 }, { width: 20, aspect: 1 })
+    store.save('redo-test', scaledAgain)
+    const rescaled = read().future.length === 1 && near(read().future[0].edits[0].thicknessM, undone.future[0].edits[0].thicknessM * 2)
+    store.save('redo-test', { history: guide.remembered(read()) })
+    check(kept === 1 && rescaled && read().future.length === 0, 'settings and a new scale keep redo, and a new change ends it')
+    store.remove('redo-test')
+  }
   check(guide.sameOptions({ ...blank.options }, { ...blank.options, hatchNoiseFilter: false }) && guide.remembered({ ...first, wallMask: '' }).length === 0, 'a switch that is off equals a missing one, and results without a mask are no undo step')
   const tuned = guide.tuneGaps('simple', guide.tuneWalls('simple', detection.DETECTION_PRESETS.simple, 2), -1)
   const read = guide.tuningOf('simple', guide.tuneFurniture(tuned, true))
@@ -341,6 +392,7 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
     'three corners': c => { c.plan.cornerDraft.pop() },
     'unknown wall color': c => { c.session.options.wallColor = 'red' },
     'short transform': c => { c.plan.toSource = [1, 0] },
+    'mirror that is no switch': c => { c.plan.imageDraft = { mirror: 'yes', turns: 0, angle: 0, crop: { x: 0, y: 0, w: 1, h: 1 } } },
     'unknown room type': c => { c.session.rooms[0].spaceType = 'attic' },
     'area that is no text': c => { c.session.rooms[0].areaId = { id: 1 } },
     'unknown tool': c => { c.session.edits[0].tool = 'script' },
@@ -2081,6 +2133,300 @@ for (const granted of [false, true]) {
   })
   report(made === 'Garage garage concrete car; Bathroom room tile den', `generated rooms are linked to their areas (${made})`)
   await areaContext.close()
+}
+
+// Paste, drop, the sample plan, mirroring and redo, from start to end
+{
+  const easyContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-GB' })
+  const tab = await easyContext.newPage()
+  const problems = []
+  tab.on('pageerror', error => problems.push(error.message))
+  await tab.goto(BASE)
+  await tab.waitForSelector('body[data-ready="1"]')
+  await tab.evaluate(() => {
+    window.__homescape.setMode('edit')
+    window.__homescape.getState().layout.addLevel({})
+  })
+  await tab.locator('[data-sample-plan]').waitFor()
+  const planNow = () => tab.evaluate(() => Object.values(window.__homescape.floorPlan().plans)[0]?.name)
+  // Files as they come from the clipboard or from a drag; `text` is what else is in them
+  const send = (type, names, { text = '', target = 'body' } = {}) => tab.evaluate(async ({ type, names, text, target }) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 60; canvas.height = 40
+    canvas.getContext('2d').fillRect(0, 0, 30, 30)
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
+    const data = new DataTransfer()
+    for (const name of names) data.items.add(new File([name.endsWith('.txt') ? 'text' : blob], name))
+    if (text) data.setData('text/plain', text)
+    const event = type === 'paste' ? new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true }) : new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true })
+    document.querySelector(target).dispatchEvent(event)
+    return event.defaultPrevented
+  }, { type, names, text, target })
+
+  const linkIgnored = !(await send('drop', [], { text: 'https://example.com/plan.png' })) && !(await send('dragover', [], { text: 'https://example.com/plan.png' })) && !(await send('paste', [], { text: 'https://example.com/plan.png' }))
+  await tab.waitForTimeout(200)
+  report(linkIgnored && await planNow() === undefined && await tab.locator('[data-plan-drop]').count() === 0, 'links and text that are pasted or dropped are ignored')
+
+  const overTaken = await send('dragover', ['plan.png'])
+  const zone = await tab.locator('[data-plan-drop]').waitFor({ timeout: 3000 }).then(() => true, () => false)
+  await tab.evaluate(() => window.dispatchEvent(new DragEvent('dragleave')))
+  const zoneGone = await tab.locator('[data-plan-drop]').waitFor({ state: 'detached', timeout: 3000 }).then(() => true, () => false)
+  await send('drop', ['one.png', 'two.png'])
+  const several = await tab.locator('[data-upload-error]').first().textContent()
+  await tab.getByLabel('Close', { exact: true }).click()
+  report(overTaken && zone && zoneGone && several === 'Add one file at a time.' && await planNow() === undefined && await tab.locator('[data-upload-error]').count() === 0, 'dragging a file shows where it goes, and several files are refused')
+
+  // Closed, the panel has to open for questions and errors
+  await tab.locator('#panel-toggle').click()
+  const dropTaken = await send('drop', ['notes.txt'])
+  const refused = await tab.locator('[data-upload-error]').first().waitFor({ timeout: 5000 }).then(() => tab.locator('[data-upload-error]').first().textContent(), () => '')
+  const panelBack = await tab.waitForFunction(() => document.querySelector('[data-reference-plan]').getBoundingClientRect().right <= innerWidth, null, { timeout: 3000 }).then(() => true, () => false)
+  report(dropTaken && /not a readable/.test(refused) && panelBack && await planNow() === undefined, 'a dropped file that is no plan never opens in the browser, and the reason is shown')
+
+  await send('paste', ['pasted.png'])
+  await tab.waitForFunction(() => Object.values(window.__homescape.floorPlan().plans)[0]?.name === 'pasted.png')
+  await send('drop', ['dropped.png'])
+  await tab.locator('[data-replace-plan]').first().waitFor()
+  const asked = await planNow()
+  await tab.locator('[data-reference-plan] [data-replace-plan]').getByRole('button', { name: 'Cancel' }).click()
+  const cancelled = await tab.locator('[data-replace-plan]').count() === 0 && await planNow() === 'pasted.png'
+  await send('drop', ['dropped.png'])
+  await tab.locator('[data-reference-plan] [data-replace-confirm]').click()
+  const replaced = await tab.waitForFunction(() => Object.values(window.__homescape.floorPlan().plans)[0]?.name === 'dropped.png').then(() => true, () => false)
+  report(asked === 'pasted.png' && cancelled && replaced, 'a pasted image opens, and a dropped one asks before it replaces it')
+  const officeText = await send('paste', ['chart.png'], { text: 'A name', target: '[data-image-angle]' })
+  const picture = await send('paste', ['picture.png'], { target: '[data-image-angle]' })
+  report(!officeText && picture && await tab.locator('[data-reference-plan] [data-replace-plan]').waitFor({ timeout: 3000 }).then(() => true, () => false), 'in a field, copied text with a picture stays text, and a picture alone is taken')
+  await tab.locator('[data-reference-plan] [data-replace-plan]').getByRole('button', { name: 'Cancel' }).click()
+
+  // The sample, after removing this plan
+  await tab.waitForTimeout(1200)
+  await tab.locator('[data-remove-reference]').click()
+  await tab.locator('[data-remove-reference]').click()
+  await tab.locator('[data-plan-help] summary').click()
+  const helpSteps = await tab.locator('[data-plan-help] li').count()
+  await tab.screenshot({ path: 'shots/floor-plan-intro.png' })
+  await tab.locator('[data-sample-plan]').click()
+  await tab.locator('[data-image-editor]').waitFor()
+  report(helpSteps === 4 && await planNow() === 'Sample floor plan' && await tab.locator('[data-sample-plan]').count() === 0, 'an empty floor explains the four steps and offers a sample plan')
+
+  // Mirrored: what was left is right. The scale and the rooms found before move along.
+  await tab.locator('[data-image-next]').click()
+  await tab.locator('#reference-width').fill('14 m')
+  await tab.locator('#reference-width').press('Enter')
+  await tab.locator('[data-continue-detect]').click()
+  await tab.locator('[data-plan-type="blueprint"]').click()
+  await tab.locator('[data-detect]').click()
+  const easy = () => tab.evaluate(() => {
+    const { plans, sessions } = window.__homescape.floorPlan()
+    const plan = Object.values(plans)[0], session = Object.values(sessions)[0]
+    return { width: plan.width, aspect: plan.aspect, source: plan.scaleSource, rooms: session?.rooms?.map(room => ({ id: room.id, name: room.name, x: room.x, width: room.width, area: room.area })), history: session?.history.length, future: session?.future.length }
+  })
+  await tab.waitForFunction(() => Object.values(window.__homescape.floorPlan().sessions)[0]?.rooms?.length === 6)
+  const firstRoom = (await easy()).rooms[0]
+
+  // Redo: button and keys, and a new change ends it
+  const rename = async name => {
+    const row = tab.locator(`[data-room-row="${firstRoom.id}"]`)
+    if (await row.getAttribute('aria-pressed') !== 'true') await row.click()
+    const field = tab.locator('[data-step-panel="review"]').getByLabel('Room name')
+    await field.fill(name)
+    await field.press('Enter')
+    await field.blur()
+    await tab.waitForTimeout(150)
+  }
+  const nameNow = async () => (await easy()).rooms.find(room => room.id === firstRoom.id).name ?? ''
+  await tab.locator('[data-reference-plan] [data-guide-step="review"]').click()
+  const redo = tab.getByTitle('Redo', { exact: true }).first()
+  const offAtFirst = await redo.isDisabled()
+  await rename('Lounge')
+  await rename('Salon')
+  const names = []
+  for (const keys of ['Control+z', 'Control+z', 'Control+Shift+z', 'Control+y', 'Control+y', 'Control+z']) {
+    await tab.keyboard.press(keys)
+    await tab.waitForTimeout(120)
+    names.push(await nameNow())
+  }
+  await redo.click()
+  names.push(await nameNow())
+  await tab.keyboard.press('Control+z')
+  await rename('Parlor')
+  await tab.keyboard.press('Control+y')
+  await tab.waitForTimeout(120)
+  report(offAtFirst && names.join() === 'Lounge,,Lounge,Salon,Salon,Lounge,Salon' && await nameNow() === 'Parlor' && await redo.isDisabled(), `undone changes can be redone until something new is changed (${names})`)
+
+  await tab.locator('[data-reference-plan] [data-guide-step="image"]').click()
+  await tab.locator('[data-image-mirror]').click()
+  const shown = await tab.locator('[data-image-editor] img').getAttribute('style')
+  await tab.screenshot({ path: 'shots/floor-plan-mirror.png' })
+  await tab.locator('[data-image-next]').click()
+  await tab.waitForTimeout(300)
+  const after = await easy(), moved = after.rooms.find(room => room.id === firstRoom.id)
+  report(/scaleX\(-1\)/.test(shown) && Math.abs(moved.x - (1 - firstRoom.x - firstRoom.width)) < .003 && moved.name === 'Parlor' && Math.abs(moved.area / firstRoom.area - 1) < .02 && Math.abs(after.width - 14) < 1e-6 && after.source === 'typed' && after.history === 0 && after.future === 0, 'mirroring moves the rooms along, keeps names and scale, and ends undo and redo')
+  await tab.locator('[data-reference-plan] [data-guide-step="detect"]').click()
+  await tab.locator('[data-detect]').click()
+  await tab.waitForFunction(() => Boolean(Object.values(window.__homescape.floorPlan().sessions)[0]?.wallMask))
+  const again = (await easy()).rooms
+  report(again.length === 6 && again.find(room => room.name === 'Parlor')?.id === firstRoom.id, 'a mirrored plan is detected as well, and the names find their rooms')
+  // On a phone the large surface covers the panel, so the question is shown over it
+  await tab.setViewportSize({ width: 390, height: 844 })
+  await send('drop', ['phone.png'])
+  const notice = tab.locator('[data-upload-notice]')
+  await notice.waitFor()
+  const onTop = await tab.evaluate(() => {
+    const button = document.querySelector('[data-upload-notice] [data-replace-confirm]').getBoundingClientRect()
+    return document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2)?.matches('[data-replace-confirm]') && document.documentElement.scrollWidth <= innerWidth
+  })
+  const once = await tab.locator('[data-replace-plan]').count() === 1
+  await tab.screenshot({ path: 'shots/floor-plan-notice-phone.png' })
+  await notice.getByRole('button', { name: 'Cancel' }).click()
+  report(onTop && once && await notice.count() === 0 && await planNow() === 'Sample floor plan', 'on a phone the question is shown once, above the open plan')
+  report(!problems.length, `no errors with paste, drop, sample, mirror and redo ${problems.join('; ')}`)
+  await easyContext.close()
+}
+
+// PDFs: pages become images, and nothing in a file can run, load anything or hang the page
+{
+  const pdfContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-GB' })
+  const tab = await pdfContext.newPage()
+  const problems = [], far = []
+  let dialogs = 0
+  tab.on('pageerror', error => problems.push(error.message))
+  tab.on('dialog', dialog => { dialogs++; void dialog.dismiss() })
+  pdfContext.on('request', request => { if (!/^(data|blob):/.test(request.url()) && new URL(request.url()).host !== new URL(BASE).host) far.push(request.url()) })
+  const loaded = []
+  pdfContext.on('request', request => { if (request.resourceType() === 'fetch' && /bcmap|[.]wasm/.test(request.url())) loaded.push(request.url().replace(/.*[/]|[?].*/g, '')) })
+  await tab.goto(BASE)
+  await tab.waitForSelector('body[data-ready="1"]')
+  const loadedEarly = await tab.evaluate(() => performance.getEntriesByType('resource').some(entry => /floorPlanPdf|pdfjs|pdf[.]worker/.test(entry.name)))
+  /** Opens a PDF in the model: the message, or the size of a page and its colors at some points (shares of the page) */
+  const open = (file, points = [], page = 1) => tab.evaluate(async ({ data, points, page }) => {
+    const pdf = await import('/src/model/floorPlanPdf.ts')
+    try {
+      const document = await pdf.openPdf(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))]))
+      try {
+        const file = await document.image(page, 'plan')
+        const bitmap = await createImageBitmap(file)
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d')
+        context.drawImage(bitmap, 0, 0)
+        return { pages: document.pages, type: file.type, w: bitmap.width, h: bitmap.height, colors: points.map(([x, y]) => context.getImageData(Math.round(x * bitmap.width), Math.round(y * bitmap.height), 1, 1).data[0]).join() }
+      } finally {
+        document.close()
+      }
+    } catch (error) {
+      return { error: error.message }
+    }
+  }, { data: file.toString('base64'), points, page })
+
+  // PDF coordinates start at the bottom left: the left wall, the first room, outside, and the door between the rooms
+  const points = [[105 / 842, .5], [250 / 842, .5], [20 / 842, .5], [404 / 842, 1 - 270 / 595]]
+  const plain = await open(makePdf([{ draw: planPage() }]), points)
+  report(plain.type === 'image/png' && plain.colors === '0,255,255,255' && plain.w <= 4096 && plain.w * plain.h <= 8_000_000 && plain.w * plain.h > 7_900_000 && Math.abs(plain.w / plain.h - 842 / 595) < .002 && !loadedEarly, `a PDF page becomes a detailed image, and PDF.js is only loaded for it (${plain.w} × ${plain.h})`)
+  const turned = await open(makePdf([{ draw: planPage(), more: '/Rotate 90' }]))
+  const long = await open(makePdf([{ w: 5000, h: 200, draw: '0 0 0 rg 0 0 50 50 re f' }]))
+  const second = await open(makePdf([{ draw: planPage() }, { draw: planPage(100) }]), [[105 / 842, .5], [205 / 842, .5]], 2)
+  report(turned.w === plain.h && turned.h === plain.w && long.w === 4096 && long.h === 163 && second.pages === 2 && second.colors === '255,0', 'turned, long and later pages are drawn correctly')
+
+  const hostile = await open(hostilePdf(), points)
+  const hacked = await tab.evaluate(() => 'hacked' in globalThis)
+  report(hostile.colors === plain.colors && !hacked && !dialogs && !far.length, `scripts in a PDF do not run, and nothing is loaded from other servers ${hostile.error ?? ''} ${far.join()}`)
+  const messages = []
+  for (const [name, file, expected] of [
+    ['damaged', Buffer.from('%PDF-1.7\nnothing else'), /may be damaged/],
+    ['locked', lockedPdf(), /protected with a password/],
+    ['empty', makePdf([{}]), /is empty/],
+    ['huge picture', hugePicturePdf(), /picture is too large/],
+    ['tiny page', makePdf([{ w: 4, h: 4, draw: planPage() }]), /unusual size/],
+    ['strip', makePdf([{ w: 9000, h: 20, draw: planPage() }]), /unusual size/],
+    ['endless page', makePdf([{ w: 1000000, h: 1000000, draw: planPage() }]), /unusual size/],
+  ]) {
+    const { error = 'opened' } = await open(file)
+    if (!expected.test(error)) messages.push(`${name}: ${error}`)
+  }
+  const tooLarge = await tab.evaluate(async () => (await import('/src/model/floorPlanPdf.ts')).openPdf({ size: 51 * 1024 * 1024 }).then(() => '', error => error.message))
+  report(!messages.length && /under 50 MB/.test(tooLarge), `PDFs that cannot be used say why ${messages.join('; ')}`)
+  const scan = await open(scannedPdf(), [[.3, .5], [.9, .9]])
+  const japanese = await open(japanesePdf(), points)
+  report(scan.colors === '0,255' && japanese.colors === plain.colors && loaded.sort().join() === '90ms-RKSJ-H.bcmap,Adobe-Japan1-UCS2.bcmap,jbig2.wasm', `scanned pages and Japanese text use the decoders and character maps that come with Homescape (${scan.error ?? scan.colors}; ${japanese.error ?? ''}; ${loaded.join()})`)
+  await tab.waitForTimeout(1500)
+  const workers = tab.workers().filter(worker => /pdf[.]worker/.test(worker.url())).length
+  await tab.route(/pdf[.]worker/, route => route.abort())
+  const started = Date.now()
+  const noWorker = await open(makePdf([{ draw: planPage() }]))
+  await tab.unroute(/pdf[.]worker/)
+  report(workers === 0 && /may be damaged/.test(noWorker.error ?? '') && Date.now() - started < 10_000, `workers end with their PDF, and one that cannot start does not hang (${workers} left, ${noWorker.error ?? 'opened'}, ${Date.now() - started} ms)`)
+
+  // In the panel: several pages to choose from
+  const errorsBefore = problems.length
+  await tab.evaluate(() => {
+    window.__homescape.setMode('edit')
+    window.__homescape.getState().layout.addLevel({})
+  })
+  const field = tab.getByLabel('Upload reference image')
+  const planNow = () => tab.evaluate(() => {
+    const plan = Object.values(window.__homescape.floorPlan().plans)[0]
+    return plan && { name: plan.name, w: plan.source.width, image: Math.max(plan.image.width, plan.image.height) }
+  })
+  const book = { name: 'House plans.pdf', mimeType: 'application/pdf', buffer: makePdf(Array.from({ length: 14 }, (_, index) => ({ draw: index === 1 ? '' : planPage(index * 5) }))) }
+  const picker = tab.locator('[data-pdf-pages]')
+  const drawn = count => tab.waitForFunction(n => document.querySelectorAll('[data-pdf-page][data-drawn="yes"]').length === n, count, { timeout: 20_000 }).then(() => true, () => false)
+  await field.setInputFiles(book)
+  await picker.waitFor()
+  const firstBatch = await drawn(12)
+  await tab.screenshot({ path: 'shots/floor-plan-pdf.png' })
+  const range = await picker.locator('[role="status"]').textContent()
+  // No shortcut may reach the editor behind the dialog
+  const levels = () => tab.evaluate(() => [window.__homescape.getState().layout.layout.levels.length, window.__homescape.getState().layout.past.length].join())
+  const levelsBefore = await levels()
+  await tab.keyboard.press('Control+z')
+  const untouched = await levels() === levelsBefore
+  await tab.locator('[data-pdf-next]').click()
+  const secondBatch = await drawn(2)
+  await tab.keyboard.press('Escape')
+  await picker.waitFor({ state: 'detached' })
+  report(firstBatch && secondBatch && range === 'Pages 1 to 12 of 14' && untouched && await planNow() === undefined && await field.isEnabled(), `a PDF with several pages shows them in parts, and Escape opens nothing (${range})`)
+
+  await field.setInputFiles(book)
+  await tab.locator('[data-pdf-next]').click()
+  await tab.locator('[data-pdf-page="13"]').click()
+  const chosen = await tab.waitForFunction(() => Object.values(window.__homescape.floorPlan().plans)[0]).then(planNow)
+  report(chosen.name === 'House plans, page 13' && chosen.w > 3000 && chosen.image === 2048 && await picker.count() === 0, `the chosen page opens like an image (${JSON.stringify(chosen)})`)
+
+  // Known by its content, without a type or an ending; an empty page replaces nothing
+  await tab.locator('[data-reference-plan] [data-guide-step="image"]').click()
+  await field.setInputFiles({ name: 'empty', mimeType: '', buffer: makePdf([{}]) })
+  await tab.locator('[data-replace-confirm]').click()
+  const emptyError = await tab.locator('[data-upload-error]').waitFor({ timeout: 10_000 }).then(() => tab.locator('[data-upload-error]').textContent(), () => '')
+  const kept = (await planNow()).name === 'House plans, page 13'
+  await field.setInputFiles({ name: 'single', mimeType: '', buffer: makePdf([{ draw: planPage() }]) })
+  await tab.locator('[data-replace-confirm]').click()
+  const replaced = await tab.waitForFunction(() => Object.values(window.__homescape.floorPlan().plans)[0]?.name === 'single', null, { timeout: 10_000 }).then(() => true, () => false)
+  report(/is empty/.test(emptyError) && kept && replaced, 'PDFs are known by their content, a single page opens at once, and an empty one replaces nothing')
+
+  // Another floor while choosing: nothing opens anywhere
+  await field.setInputFiles(book)
+  await tab.locator('[data-replace-confirm]').click()
+  await picker.waitFor()
+  await tab.evaluate(() => window.__homescape.getState().layout.addLevel({}))
+  await picker.waitFor({ state: 'detached' })
+  await tab.waitForTimeout(1500)
+  const after = await tab.evaluate(() => Object.values(window.__homescape.floorPlan().plans).map(plan => plan.name).join())
+  report(after === 'single' && tab.workers().every(worker => !/pdf[.]worker/.test(worker.url())), `changing the floor while choosing opens nothing and ends the PDF (${after})`)
+
+  await tab.setViewportSize({ width: 390, height: 844 })
+  const sheet = tab.locator('#panel-open-sheet')
+  if (await sheet.isVisible().catch(() => false)) await sheet.click()
+  await field.setInputFiles(book)
+  await picker.waitFor()
+  await drawn(12)
+  const fits = await tab.evaluate(() => {
+    const box = document.querySelector('[data-pdf-pages]').getBoundingClientRect()
+    return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth
+  })
+  await tab.screenshot({ path: 'shots/floor-plan-pdf-phone.png' })
+  await picker.getByRole('button', { name: 'Cancel' }).click()
+  report(fits && problems.length === errorsBefore && !far.length, `the page choice fits on a phone, without errors ${problems.slice(errorsBefore).join('; ')}`)
+  await pdfContext.close()
 }
 
 // Units everywhere: the same room in metres and in feet

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react'
-import { Camera, Crop, Focus, Hand, RotateCcw, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Camera, Crop, Focus, Hand, RotateCcw, RotateCw, TrianglesCenterlineDashedVertical, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { formatNumber, msg, t } from '@/i18n'
 import { useFloorPlanEditor } from '@/model/floorPlanEditor'
-import { applyImageAdjustment, canResetImage, isAdjusted, MAX_STRAIGHTEN, MIN_CROP, NO_ADJUSTMENT, resetImage, START_CORNERS, straightenPhoto, turnCrop, turnedFrame, validCorners } from '@/model/floorPlanImage'
+import { applyImageAdjustment, canResetImage, isAdjusted, MAX_STRAIGHTEN, MIN_CROP, mirrored, NO_ADJUSTMENT, resetImage, START_CORNERS, straightenPhoto, turnCrop, turnedFrame, validCorners } from '@/model/floorPlanImage'
 import { useReferencePlan, type ImageAdjustment, type ReferencePlan } from '@/model/referencePlan'
 import { useNight } from '@/scene/useNight'
 import { FloorCheck, GuideSteps } from './FloorPlanGuide'
@@ -47,7 +47,7 @@ export function ReferenceImageEditor({ planKey, plan, image }: Props) {
   const hasWork = useFloorPlanEditor(s => Boolean(s.sessions[planKey]?.rooms))
   // Kept with the plan, so looking at another step does not lose it
   const adjustment = plan.imageDraft ?? NO_ADJUSTMENT
-  const { turns, angle, crop } = adjustment
+  const { mirror, turns, angle, crop } = adjustment
   const corners = plan.cornerDraft
   const adjusted = isAdjusted(adjustment)
   const change = (patch: Partial<ImageAdjustment>) => {
@@ -129,7 +129,7 @@ export function ReferenceImageEditor({ planKey, plan, image }: Props) {
           {corners ? <PhotoCorners planKey={planKey} plan={plan} image={image} view={view} /> : <div className="absolute overflow-visible bg-white shadow-2xl" style={boardStyle}>
             <div className="absolute inset-0 overflow-hidden">
               <img src={image} alt={t('Reference floor plan')} draggable={false} className="absolute left-1/2 top-1/2 max-w-none select-none"
-                style={{ width: imageWidth, height: imageWidth / plan.aspect, transform: `translate(-50%, -50%) rotate(${turns * 90 + angle}deg)` }} />
+                style={{ width: imageWidth, height: imageWidth / plan.aspect, transform: `translate(-50%, -50%) rotate(${turns * 90 + angle}deg) scaleX(${mirror ? -1 : 1})` }} />
             </div>
             <svg ref={overlay} data-image-overlay viewBox={`0 0 ${BOARD_WIDTH} ${boardHeight}`} preserveAspectRatio="none" className={`absolute inset-0 h-full w-full overflow-visible ${panMode ? 'pointer-events-none' : ''}`}
               onPointerMove={event => { if (drag) change({ crop: resized(crop, drag, normalizedPoint(event, event.currentTarget)) }) }}
@@ -175,6 +175,8 @@ export function ReferenceImageEditor({ planKey, plan, image }: Props) {
               <button type="button" onClick={() => turn(-1)} className="flex min-h-10 items-center justify-center gap-2 rounded-lg border border-line px-2"><RotateCcw size={14} />{t('Turn left')}</button>
               <button type="button" onClick={() => turn(1)} className="flex min-h-10 items-center justify-center gap-2 rounded-lg border border-line px-2"><RotateCw size={14} />{t('Turn right')}</button>
             </div>
+            <button type="button" data-image-mirror onClick={() => change(mirrored(adjustment))} className="flex min-h-10 items-center justify-center gap-2 rounded-lg border border-line px-2"><TrianglesCenterlineDashedVertical size={14} />{t('Mirror left to right')}</button>
+            <p className="text-ink-3">{t('Mirror the image if your home is laid out the other way around. Text is mirrored too, but measuring still works.')}</p>
             <label className="grid gap-1">
               <span className="flex justify-between font-semibold text-ink-2">{t('Straighten')}<span className="font-mono">{formatNumber(angle, 1, 1)}°</span></span>
               <input data-image-angle type="range" min={-MAX_STRAIGHTEN} max={MAX_STRAIGHTEN} step={0.1} value={angle} onChange={event => change({ angle: Number(event.target.value) })} />

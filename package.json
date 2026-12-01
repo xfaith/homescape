@@ -23,7 +23,7 @@
     "url": "git+https://github.com/muratozturkdev/homescape.git"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   },
   "type": "module",
   "scripts": {
@@ -67,6 +67,7 @@
     "@react-three/fiber": "^9.8.1",
     "home-assistant-js-websocket": "^9.7.1",
     "lucide-react": "^1.53.0",
+    "pdfjs-dist": "6.5.438",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "three": "^0.186.1",

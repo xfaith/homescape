@@ -13,6 +13,12 @@ following open-source software and assets; their licenses apply to the respectiv
 | [zustand](https://github.com/pmndrs/zustand) | MIT |
 | [Lucide](https://github.com/lucide-icons/lucide) (`lucide-react`), all user interface icons | ISC |
 | [home-assistant-js-websocket](https://github.com/home-assistant/home-assistant-js-websocket) | Apache-2.0 |
+| [PDF.js](https://github.com/mozilla/pdf.js) (`pdfjs-dist`), opens PDF floor plans | Apache-2.0 |
+| PDFium's JBIG2 decoder, part of PDF.js (`jbig2.wasm`) | BSD-3-Clause and Apache-2.0 (see `wasm/LICENSE_JBIG2` in `pdfjs-dist`) |
+| [OpenJPEG](https://github.com/uclouvain/openjpeg), part of PDF.js (`openjpeg.wasm`) | BSD-2-Clause |
+| Adobe CMap files, part of PDF.js (`*.bcmap`) | BSD-3-Clause |
+
+The full license texts of PDF.js and its parts are in every build (`pdfjs-licenses.txt`).
 
 ## Fonts
 

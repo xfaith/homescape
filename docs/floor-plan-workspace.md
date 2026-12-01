@@ -6,10 +6,37 @@ The 2D workspace is a presentation layer over the existing reference-image detec
 
 `ui/ReferencePlanControls.tsx` leads through four steps (`model/floorPlanGuide.ts`): **Image**, **Scale**, **Detect** and **Review**. The current step and whether its large surface is open are part of the plan (`step`, `open`). The side panel shows the current step's controls only. A step is blocked only while something it needs is missing (a scale, detected rooms). Going back loses nothing: lines and image changes that are not applied yet are kept in `scaleDraft` and `imageDraft`, and steps affected by a change are marked.
 
-1. **Image** (`ui/ReferenceImageEditor.tsx`): crop, quarter turns and straightening by up to 45 degrees, or four corners for a photo taken at an angle (`ui/PhotoCorners.tsx`). A floor that already has rooms or items is reported here, with "Use a new floor" (`moveToFloor`). Where the image lies under the 3D plan is under Alignment, in quarter turns only, since rooms are generated at right angles.
+1. **Image** (`ui/ReferenceImageEditor.tsx`): crop, mirroring, quarter turns and straightening by up to 45 degrees, or four corners for a photo taken at an angle (`ui/PhotoCorners.tsx`). A floor that already has rooms or items is reported here, with "Use a new floor" (`moveToFloor`). Where the image lies under the 3D plan is under Alignment, in quarter turns only, since rooms are generated at right angles.
 2. **Scale**: see below.
 3. **Detect** (`ui/FloorPlanDetectStep.tsx`): the plan type (automatic at first), the wall color, three simple adjustments (`tuneWalls`, `tuneGaps`, `tuneFurniture`: a few steps around the type's own values) and every setting under Advanced. Changing any of them only marks the result.
 4. **Review** (`ui/FloorPlanReviewStep.tsx`): `reviewTasks` lists unclear rooms, rejected openings, left out regions and unnamed rooms; an entry zooms to its place. Rooms are renamed, classified, merged and excluded on the plan (`ui/FloorPlanRoomActions.tsx`, next to the selected room on wide screens) or in the panel. Excluded rooms can be brought back.
+
+### Opening a file
+
+`ui/usePlanUpload.ts` opens images, PDFs and project files that are chosen, pasted or dropped, and the sample plan. All of them take the same way: the file is checked, replacing a plan asks first, and a copy of it is kept. Paste and drop work anywhere in the window while the floor plan panel is there.
+
+- Only files are taken, one at a time. Pasted or dropped links and text are ignored, so nothing is ever fetched from another site.
+- Dragging a file is always handled, also when it cannot be opened right now: the browser would otherwise leave Homescape to show the file.
+- In a text field, copied text that comes with a picture (as Office programs copy it) stays text.
+- The side panel opens for the question or an error. On narrow screens they are shown over an open surface instead (`PlanUploadMessages` is rendered in one place only).
+
+An empty floor explains the four steps and offers a sample plan (`floorPlanSample.ts`), drawn in code with one labeled length in the user's units. A check makes sure that automatic detection finds all of its rooms, doors and windows.
+
+### PDF files
+
+`floorPlanPdf.ts` turns a page into a PNG with PDF.js (`pdfjs-dist`, pinned to one exact version). From then on it is an ordinary uploaded image, so drafts and project files know nothing about PDFs. With several pages, `ui/PdfPagePicker.tsx` asks which one to use. It draws 12 pages at a time, so the number of pages does not matter. A page is drawn as large as a source may be. A PDF is known by its content (`%PDF-` in the first 1024 bytes).
+
+PDF.js is only loaded when a PDF is opened: always import `floorPlanPdf.ts` dynamically, and never from code that runs at startup. It uses the `legacy` build, which also works in the browsers of older tablets. Vite bundles its worker as a `.js` file (`?worker`), since some servers do not serve `.mjs` files as JavaScript.
+
+A PDF can come from anyone:
+
+- It is read in a worker of its own, which ends with the document. Opening and drawing have time limits, and errors of the worker are caught. Closing never waits longer than a second for a worker that hangs. Leaving the floor while choosing closes the PDF and opens nothing.
+- Scripts never run: only the viewer of PDF.js runs them, and Homescape does not use it. Links are never opened. Never add the viewer, its scripting sandbox (`pdf.sandbox`, `quickjs`) or XFA forms.
+- PDF.js can only load the files listed in `FILES`, all served by Homescape itself: two decoders for scanned pages and the character maps for Chinese, Japanese and Korean text. `useWorkerFetch` stays off, so every request goes through that list. Nothing in a file is ever loaded from another server.
+- File size, page size and the pixels of a single picture are limited. PDF.js leaves a picture out that is too large. A page that stays empty is therefore refused with a reason (`isBlank`).
+- PDFs with a password are refused. Homescape never asks for the password.
+
+`@napi-rs/canvas`, an optional part of `pdfjs-dist` for drawing outside the browser, is in `package-lock.json` because `npm ci` fails without it. Homescape never uses it, and it is not part of any build.
 
 ## State ownership
 
@@ -32,6 +59,8 @@ Tests read this state through `window.__homescape.floorPlan()`. They never impor
 ## Image changes
 
 The uploaded image (`source`) is kept with up to 4096 px per side and 8 megapixels, and the working `image` with up to 2048 px per side (`workingImage`). Detection uses at most 1024 px, so one floor cropped out of a sheet with several keeps enough detail: a new view gets as many pixels as the source has there. Older versions open such a draft too and only shrink its source.
+
+An adjustment is applied in this order: mirror, quarter turns, straightening, crop. The mirror button flips what is on screen (`mirrored`): since the mirror comes first, the turns and the angle then go the other way and the crop moves to the other side. Like every change it is only a map, so measured lines, painted edits and rooms are mirrored too.
 
 The uploaded image never changes. The working `image` is always drawn from it through one map, `toSource`, so repeated changes lose no quality and "Go back to the whole uploaded image" is exact. Measured lines, painted edits and unapplied lines move through the same map. Points outside a crop are kept, so resetting the crop brings them back, and the detector draws such strokes in their true direction. Rooms are moved on a 1000 x 1000 grid (`remapRooms`), with merged pieces kept apart. Sizes in metres do not change. Undo steps hold masks of the old image, so they are cleared, and the mask is removed: rooms must be detected again before a plan can be generated. `revision` counts image changes, and a detection that was started on another revision is dropped.
 
@@ -94,6 +123,8 @@ New plans start with it (`autoType`). Every type is tried on the full image with
 The score looks at how complete the outline is, how much of it is rooms and walls, whether the walls are connected, how rectangular the rooms are, how many regions are tiny and how many rooms have a door. A region that goes around all others is the frame of the page; a large room of an open plan is not. Results that score below 70% of the best one are not offered. More than four rooms earn nothing extra, because noise makes the most rooms. Types that agree get a small bonus that only decides between similar scores. No score can know which result is right, so the user always chooses. `tools/floor-plan-samples.mjs` draws 18 plans with known rooms (9 styles) to check all this. They are drawings: add real scans when some can be shared, and compare the ranking again before changing a weight.
 
 ## Detecting again
+
+Undone steps can be redone (`redone`; ⇧⌘Z, or Ctrl+Y). `future` holds them and is not saved in drafts. `useFloorPlanEditor.save` clears it whenever a new `history` is saved without a `future`, so a change never has to do that itself. A new scale changes the sizes in both lists; changing the image clears both.
 
 Nothing is replaced until a new detection has succeeded. It is one undo step, which also restores its settings. A detection that throws, or that finds no rooms when there were some, changes nothing and says so. Painted edits are applied again. `carryRoomEdits` brings room names, types the user chose (`typeSet`), chosen areas, merges and exclusions over by common area:
 

@@ -14,8 +14,8 @@ export const MAX_STRAIGHTEN = 45
 /** Smallest crop, as a share of each side */
 export const MIN_CROP = 0.1
 
-export const NO_ADJUSTMENT: ImageAdjustment = { turns: 0, angle: 0, crop: { x: 0, y: 0, w: 1, h: 1 } }
-export const isAdjusted = (a: ImageAdjustment) => a.turns % 4 !== 0 || a.angle !== 0 || a.crop.x !== 0 || a.crop.y !== 0 || a.crop.w !== 1 || a.crop.h !== 1
+export const NO_ADJUSTMENT: ImageAdjustment = { mirror: false, turns: 0, angle: 0, crop: { x: 0, y: 0, w: 1, h: 1 } }
+export const isAdjusted = (a: ImageAdjustment) => a.mirror || a.turns % 4 !== 0 || a.angle !== 0 || a.crop.x !== 0 || a.crop.y !== 0 || a.crop.w !== 1 || a.crop.h !== 1
 
 /** Bounding box of the turned image, in image widths */
 export function turnedFrame(aspect: number, { turns, angle }: Pick<ImageAdjustment, 'turns' | 'angle'>) {
@@ -28,6 +28,13 @@ export function turnedFrame(aspect: number, { turns, angle }: Pick<ImageAdjustme
 /** Crop rectangle (normalized to the turned image) after another quarter turn clockwise */
 export const turnCrop = ({ x, y, w, h }: ImageAdjustment['crop']) => ({ x: 1 - y - h, y: x, w: h, h: w })
 
+/**
+ * The adjustment with what is on screen mirrored left to right. The mirror comes before the turns, so they go the other
+ * way; the crop stays on the same part of the plan.
+ */
+export const mirrored = ({ mirror, turns, angle, crop }: ImageAdjustment): ImageAdjustment =>
+  ({ mirror: !mirror, turns: (4 - turns) % 4, angle: -angle || 0, crop: { ...crop, x: 1 - crop.x - crop.w } })
+
 /** Maps normalized coordinates of the adjusted image to those of the image before the adjustment */
 export function adjustmentMatrix(aspect: number, adjustment: ImageAdjustment): Projection {
   const { cos, sin, w, h } = turnedFrame(aspect, adjustment)
@@ -35,7 +42,8 @@ export function adjustmentMatrix(aspect: number, adjustment: ImageAdjustment): P
   const height = 1 / positive(aspect)
   const ux = crop.w * w, uy = crop.h * h
   const ox = (crop.x - 0.5) * w, oy = (crop.y - 0.5) * h
-  return affine(cos * ux, (-sin * ux) / height, sin * uy, (cos * uy) / height, cos * ox + sin * oy + 0.5, (-sin * ox + cos * oy) / height + 0.5)
+  const turned = affine(cos * ux, (-sin * ux) / height, sin * uy, (cos * uy) / height, cos * ox + sin * oy + 0.5, (-sin * ox + cos * oy) / height + 0.5)
+  return adjustment.mirror ? compose(affine(-1, 0, 0, 1, 1, 0), turned) : turned
 }
 
 /**

@@ -38,6 +38,8 @@ export interface FloorPlanEditorSession extends Omit<CorrectionSnapshot, 'rooms'
   thicknessM: number
   snap: boolean
   history: CorrectionSnapshot[]
+  /** Undone steps that can be redone, the next one last. Cleared by every new step (see save). */
+  future: CorrectionSnapshot[]
   includeDoors: boolean
   includeWindows: boolean
   narrowOpenings: boolean
@@ -53,6 +55,7 @@ interface FloorPlanEditorState {
    * homes; this one is cleared when its panel unmounts, so the 3D editor never stays hidden behind nothing.
    */
   activeWorkspace: string | null
+  /** A new undo step (`history` without `future`) ends what could be redone, so no change has to think of it */
   save: (key: string, session: Partial<FloorPlanEditorSession>) => void
   remove: (key: string) => void
   setActiveWorkspace: (key: string | null) => void
@@ -75,6 +78,7 @@ export const createFloorPlanEditorSession = (): FloorPlanEditorSession => ({
   edits: [],
   roomEdits: false,
   history: [],
+  future: [],
   activeOptions: null,
   includeDoors: false,
   includeWindows: false,
@@ -95,7 +99,7 @@ export const useFloorPlanEditor = create<FloorPlanEditorState>((set) => ({
   save: (key, session) => set(state => ({
     sessions: {
       ...state.sessions,
-      [key]: { ...(state.sessions[key] ?? createFloorPlanEditorSession()), ...session },
+      [key]: { ...(state.sessions[key] ?? createFloorPlanEditorSession()), ...(session.history && { future: [] }), ...session },
     },
   })),
   remove: key => set(state => {
@@ -127,10 +131,12 @@ export function rescaleDetectedRooms(rooms: DetectedRoom[], from: ReferenceScale
 export function rescaleSession(session: FloorPlanEditorSession, from: ReferenceScale, to: ReferenceScale): Partial<FloorPlanEditorSession> {
   const k = to.width / from.width
   const rescaleEdits = (edits: BoundaryEdit[]) => edits.map(edit => ({ ...edit, thicknessM: edit.thicknessM * k }))
+  const rescaleStep = (step: CorrectionSnapshot) => ({ ...step, rooms: rescaleDetectedRooms(step.rooms, from, to), excluded: rescaleDetectedRooms(step.excluded, from, to), edits: rescaleEdits(step.edits) })
   return {
     rooms: session.rooms && rescaleDetectedRooms(session.rooms, from, to),
     excluded: rescaleDetectedRooms(session.excluded, from, to),
     edits: rescaleEdits(session.edits),
-    history: session.history.map(step => ({ ...step, rooms: rescaleDetectedRooms(step.rooms, from, to), excluded: rescaleDetectedRooms(step.excluded, from, to), edits: rescaleEdits(step.edits) })),
+    history: session.history.map(rescaleStep),
+    future: session.future.map(rescaleStep),
   }
 }

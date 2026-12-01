@@ -64,6 +64,18 @@ function siteMeta(): Plugin {
   }
 }
 
+/** Licenses of PDF.js, its decoders and character maps: their full texts have to come with the built files */
+function pdfLicenses(): Plugin {
+  const files = ['LICENSE', 'wasm/LICENSE_PDFJS_JBIG2', 'wasm/LICENSE_JBIG2', 'wasm/LICENSE_PDFJS_OPENJPEG', 'wasm/LICENSE_OPENJPEG', 'cmaps/LICENSE']
+  return {
+    name: 'homescape-pdf-licenses',
+    generateBundle() {
+      const source = files.map((file) => `==== pdfjs-dist/${file} ====\n\n${readFileSync(`node_modules/pdfjs-dist/${file}`, 'utf8').trim()}\n`).join('\n')
+      this.emitFile({ type: 'asset', fileName: 'pdfjs-licenses.txt', source })
+    },
+  }
+}
+
 /*
  * With HA_URL (.env.local) the dev server proxies Home Assistant: the browser sees everything on one origin, so no CORS
  * setup is needed and Home Assistant's own login page (OAuth) works through this address.
@@ -80,7 +92,7 @@ export default defineConfig(({ mode }) => {
   return {
     // Relative paths: so it also works under the sub path of the Home Assistant app (ingress).
     base: './',
-    plugins: [react(), tailwindcss(), planDump(), ...(mode === 'site' ? [siteMeta()] : [])],
+    plugins: [react(), tailwindcss(), planDump(), pdfLicenses(), ...(mode === 'site' ? [siteMeta()] : [])],
     resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
     define: { __HA_PROXY_TARGET__: JSON.stringify(target) },
     server: { port: 5190, strictPort: true, proxy },

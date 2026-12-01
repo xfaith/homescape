@@ -14,7 +14,7 @@ later ([LICENSE](LICENSE)).
 
 ## Getting started
 
-You need Node.js 20 or newer (CI uses 22) and Google Chrome for the browser tests. A Home Assistant instance is optional.
+You need Node.js 22.13 or newer (CI uses 22) and Google Chrome for the browser tests. A Home Assistant instance is optional.
 
 ```bash
 git clone https://github.com/muratozturkdev/homescape.git

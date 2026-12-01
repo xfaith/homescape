@@ -10,7 +10,7 @@ import { detectRooms, isAbort } from '@/model/floorPlanDetector'
 import type { Point2 } from '@/model/floorPlanCoordinates'
 import { createFloorPlanEditorSession, useFloorPlanEditor, type FloorPlanEditorSession } from '@/model/floorPlanEditor'
 import { closingEdit, explainArea, type AreaAnswer, type PlanGap } from '@/model/floorPlanGaps'
-import { remembered, reviewTasks, undone, withDetection, type PlanArea, type ReviewTask } from '@/model/floorPlanGuide'
+import { redone, remembered, reviewTasks, undone, withDetection, type PlanArea, type ReviewTask } from '@/model/floorPlanGuide'
 import { buildFloorPlanImport, countOpeningCandidates, readOpeningMask, type FloorPlanImport, type OpeningCandidateCounts } from '@/model/floorPlanImport'
 import { updateGeneratedDoor, validateFloorPlanImport } from '@/model/floorPlanReview'
 import { activeLevel, useLayout } from '@/model/layoutStore'
@@ -252,8 +252,8 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
     setFocus({ area: { x: x - size / 2, y: y - size / 2, width: size, height: size }, plain: true })
   }
 
-  function undo() {
-    const patch = undone(current())
+  function step(to: typeof undone) {
+    const patch = to(current())
     if (!patch || running.current) return
     save(patch)
     setMerging(null)
@@ -392,6 +392,7 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
         snap={session.snap}
         showWalls={session.showWalls || Boolean(candidate)}
         canUndo={session.history.length > 0}
+        canRedo={session.future.length > 0}
         busy={detecting}
         focus={focus}
         asked={shownAnswer && answer ? { point: shownAnswer.asked.point, path: 'path' in answer ? answer.path : '', gaps: answer.kind === 'open' ? answer.gaps : [], card: answerCard('plan') } : null}
@@ -404,7 +405,8 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
         onAsk={ask}
         onAskClose={() => setAsked(null)}
         onBoundary={applyBoundary}
-        onUndo={undo}
+        onUndo={() => step(undone)}
+        onRedo={() => step(redone)}
         onCancel={cancel}
         onReturn={() => useReferencePlan.getState().update(sessionKey, { open: false })}
       />, document.body)}

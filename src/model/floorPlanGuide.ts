@@ -52,8 +52,13 @@ export function remembered(s: FloorPlanEditorSession): CorrectionSnapshot[] {
 }
 
 export function undone(s: FloorPlanEditorSession): Partial<FloorPlanEditorSession> | null {
-  const step = s.history[s.history.length - 1]
-  return step ? { ...step, history: s.history.slice(0, -1), selectedRoom: null } : null
+  const step = s.history.at(-1), now = snapshotOf(s)
+  return step ? { ...step, history: s.history.slice(0, -1), future: now ? [...s.future, now] : [], selectedRoom: null } : null
+}
+
+export function redone(s: FloorPlanEditorSession): Partial<FloorPlanEditorSession> | null {
+  const step = s.future.at(-1)
+  return step ? { ...step, history: remembered(s), future: s.future.slice(0, -1), selectedRoom: null } : null
 }
 
 /** A new detection result with the user's room edits carried over, as one undo step */
