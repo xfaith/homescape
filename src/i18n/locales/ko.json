@@ -2192,5 +2192,9 @@
  "Replace the current floor plan with {name}? A copy of it stays under Other saved drafts.": "현재 도면을 {name}(으)로 바꿀까요? 사본은 \"저장된 다른 초안\"에 보관됩니다.",
  "A copy of this floor plan could not be kept. Save a project file first if you may need it again.": "이 도면의 사본을 보관할 수 없습니다. 다시 필요할 수 있다면 먼저 프로젝트 파일을 저장하세요.",
  "Remove without a copy": "사본 없이 제거",
- "Remove? A copy is kept. Click again": "제거할까요? 사본은 보관됩니다. 다시 클릭하세요"
+ "Remove? A copy is kept. Click again": "제거할까요? 사본은 보관됩니다. 다시 클릭하세요",
+ "Area: {name}": "영역: {name}",
+ "Balconies are generated roofless, with a railing.": "발코니는 지붕 없이 난간과 함께 만들어집니다.",
+ "{area} (linked to {room})": "{area} ({room}에 연동됨)",
+ "Suggested from the room name. Change it here if it is wrong.": "방 이름을 바탕으로 추천했습니다. 맞지 않으면 여기에서 바꾸세요."
 }

@@ -166,10 +166,13 @@ const ROOM_TESTS: [RoomType, RegExp][] = [
   ['office', any(ROOM_WORDS.office, /laptop|desk/)],
 ]
 
-function roomType(area: HaArea): RoomType {
-  const s = foldName(`${area.name} ${area.area_id} ${area.icon ?? ''}`)
+/** Kind of a room from its name ('other' when the name says nothing) */
+export function roomTypeOf(name: string): RoomType {
+  const s = foldName(name)
   return ROOM_TESTS.find(([, re]) => re.test(s))?.[0] ?? 'other'
 }
+
+const roomType = (area: HaArea) => roomTypeOf(`${area.name} ${area.area_id} ${area.icon ?? ''}`)
 
 const SIZE: Record<RoomType, [number, number]> = {
   living: [6.4, 5.2],
@@ -198,6 +201,11 @@ const FLOOR: Record<RoomType, FloorMaterial> = {
   terrace: 'paving',
 }
 const ORDER: RoomType[] = ['living', 'kitchen', 'office', 'other', 'bedroom', 'bathroom', 'entrance', 'garage', 'balcony', 'terrace', 'garden']
+/** Floor of an indoor room from its name, also for a "Garden room" */
+export function indoorFloor(name: string): FloorMaterial {
+  const s = foldName(name)
+  return FLOOR[ROOM_TESTS.find(([type, re]) => !ROOM_KIND[type] && re.test(s))?.[0] ?? 'other']
+}
 /** Room type of the plan (model/types.ts > RoomType): outdoor spaces and garage */
 const ROOM_KIND: Partial<Record<RoomType, NonNullable<Room['type']>>> = { garage: 'garage', garden: 'garden', balcony: 'balcony', terrace: 'terrace' }
 

@@ -21,6 +21,7 @@
 - Keep generated-door edits and pre-generation validation in `model/floorPlanReview.ts`; UI controls must not duplicate native placement rules.
 - Store corrections in normalized image coordinates. Viewport fit, pan and zoom must never alter image-to-world geometry.
 - Use `model/floorPlanCoordinates.ts` for image/world/viewport transforms; do not duplicate those formulas in UI code.
+- Positions of generated walls come from `model/floorPlanLines.ts`, not from the import's grid. Home Assistant areas come from `model/floorPlanAreas.ts`: suggest one only when there is exactly one good answer.
 - Generation must consume the corrected mask and room set, protect non-empty levels, and remain one layout-history operation.
 - Preserve narrow doors, adaptive door widths, fixed exterior windows, virtual boundaries and outdoor-boundary classification when changing imports.
 

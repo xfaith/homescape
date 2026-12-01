@@ -1,6 +1,6 @@
 import { t } from '@/i18n'
 import type { Point2 } from './floorPlanCoordinates'
-import { DETECTION_PRESETS, type BoundaryEdit, type BoundaryTool, type DetectedRoom, type DetectedSpaceType, type DetectionOptions, type DetectionPreset } from './floorPlanDetection'
+import { DETECTION_PRESETS, SPACE_TYPES, type BoundaryEdit, type BoundaryTool, type DetectedRoom, type DetectionOptions, type DetectionPreset } from './floorPlanDetection'
 import { createFloorPlanEditorSession, type FloorPlanEditorSession, type ReferenceScale } from './floorPlanEditor'
 import { GUIDE_STEPS } from './floorPlanGuide'
 import { MIN_CROP, renderImage } from './floorPlanImage'
@@ -8,7 +8,7 @@ import { affine, depthAt, IDENTITY, invert, isIdentity, UNIT_CORNERS, type Corne
 import { regionRuns } from './floorPlanRegions'
 import { uid } from './ids'
 import { UserError } from './userError'
-import { decodeReference, imageHeaderSize, MAX_REFERENCE_WIDTH, MAX_TEXTURE_SIZE, MIN_REFERENCE_WIDTH, type ImageAdjustment, type ReferencePlan, type ScaleMeasurement, type ScaleSource } from './referencePlan'
+import { decodeReference, imageHeaderSize, MAX_REFERENCE_WIDTH, MAX_TEXTURE_SIZE, MIN_REFERENCE_WIDTH, workingImage, type ImageAdjustment, type ReferencePlan, type ScaleMeasurement, type ScaleSource } from './referencePlan'
 
 /*
  * A floor plan project: the uploaded image, its scale and crop, and the corrections, as plain data. Browser drafts
@@ -16,8 +16,10 @@ import { decodeReference, imageHeaderSize, MAX_REFERENCE_WIDTH, MAX_TEXTURE_SIZE
  * from anyone, and a draft can be from another version. Undo steps are not part of it.
  */
 
-/** 1: `toSource` as six affine numbers. 2: as a projection (photos taken at an angle), corners, wall color, automatic type. */
-export const PROJECT_VERSION = 2
+/**
+ * 1: `toSource` as six affine numbers. 2: as a projection (photos taken at an angle), corners, wall color, automatic type.
+ * 3: garages and balconies, Home Assistant areas. */
+export const PROJECT_VERSION = 3
 const APP = 'homescape-floor-plan'
 const MAX_FILE = 80 * 1024 * 1024
 const MAX_SOURCE = 40 * 1024 * 1024
@@ -87,7 +89,6 @@ const optional = <T>(value: unknown, read: (entry: unknown) => T): T | null => (
 
 const SCALE_SOURCES: readonly ScaleSource[] = ['none', 'estimated', 'typed', 'measured']
 const TOOLS: readonly BoundaryTool[] = ['wall', 'outdoor', 'door', 'opening', 'window', 'erase', 'virtual']
-const SPACES: readonly DetectedSpaceType[] = ['indoor', 'patio', 'garden', 'lawn']
 const PRESETS = Object.keys(DETECTION_PRESETS) as DetectionPreset[]
 const OPTION_RANGES = {
   threshold: [0, 255], windowThreshold: [0, 255], minWallLength: [0.05, 5], minWallThickness: [0.01, 1], maxDoorGap: [0, 5],
@@ -142,7 +143,7 @@ function readRoom(value: unknown): DetectedRoom {
   const raw = object(value)
   const regionPath = readPath(raw.regionPath)
   const name = optional(raw.name, entry => text(entry, 200))
-  const spaceType = optional(raw.spaceType, entry => oneOf(entry, SPACES))
+  const spaceType = optional(raw.spaceType, entry => oneOf(entry, SPACE_TYPES))
   const pieceRuns = optional(raw.pieceRuns, entry => list(entry, 10_000, count => Math.round(number(count, 1, 1_000_000))))
   return {
     id: Math.round(number(raw.id, 0, 1_000_000)),
@@ -153,6 +154,8 @@ function readRoom(value: unknown): DetectedRoom {
     ...(name !== null && { name }),
     ...(spaceType !== null && { spaceType }),
     ...(pieceRuns !== null && { pieceRuns }),
+    // Null means the user wants no area, so it is kept
+    ...(raw.areaId !== undefined && { areaId: optional(raw.areaId, entry => text(entry, 200)) }),
     ...(raw.typeSet === true && { typeSet: true }),
     ...(raw.unclear === true && { unclear: true }),
   }
@@ -252,7 +255,7 @@ export function readProject(value: unknown): ProjectData {
   const raw = object(value)
   if (raw.app !== APP || typeof raw.v !== 'number') return fail()
   if (raw.v > PROJECT_VERSION) throw new ProjectError('newer')
-  if (raw.v !== 1 && raw.v !== PROJECT_VERSION) return fail()
+  if (raw.v !== 1 && raw.v !== 2 && raw.v !== PROJECT_VERSION) return fail()
   // Older data is read as the current version and saved as such with the next change
   return { app: APP, v: PROJECT_VERSION, plan: readPlan(raw.plan, raw.v), session: optional(raw.session, readSession) }
 }
@@ -272,8 +275,8 @@ export async function openProject(data: ProjectData, image: Blob): Promise<Opene
   }
   const { imageWidth, imageHeight, ...fields } = data.plan
   const source = decoded.canvas
-  const untouched = isIdentity(fields.toSource) && imageWidth === source.width && imageHeight === source.height
-  const view = untouched ? source : renderImage(source, fields.toSource, imageWidth, imageHeight)
+  const whole = isIdentity(fields.toSource) ? workingImage(source) : null
+  const view = whole?.width === imageWidth && whole.height === imageHeight ? whole : renderImage(source, fields.toSource, imageWidth, imageHeight)
   if (!view) throw new ProjectError('unreadable')
   return {
     plan: { ...fields, id: uid('ref'), image: view, source, revision: 0, open: false, visible: true },

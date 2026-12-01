@@ -2192,5 +2192,9 @@
  "Replace the current floor plan with {name}? A copy of it stays under Other saved drafts.": "現在の間取り図を {name} に置き換えますか？コピーは「その他の保存済み下書き」に残ります。",
  "A copy of this floor plan could not be kept. Save a project file first if you may need it again.": "この間取り図のコピーを残せませんでした。また必要になる可能性がある場合は、先にプロジェクトファイルを保存してください。",
  "Remove without a copy": "コピーを残さずに削除",
- "Remove? A copy is kept. Click again": "削除しますか？コピーは残ります。もう一度クリックしてください"
+ "Remove? A copy is kept. Click again": "削除しますか？コピーは残ります。もう一度クリックしてください",
+ "Area: {name}": "エリア: {name}",
+ "Balconies are generated roofless, with a railing.": "バルコニーは屋根なしで、手すり付きで作成されます。",
+ "{area} (linked to {room})": "{area}({room} と連携済み)",
+ "Suggested from the room name. Change it here if it is wrong.": "部屋の名前から提案しています。違う場合はここで変更してください。"
 }

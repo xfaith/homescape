@@ -1,5 +1,5 @@
 import { msg, t } from '@/i18n'
-import { inferredSpaceType, type DetectedRoom, type DetectedSpaceType, type DetectionPreset } from '@/model/floorPlanDetection'
+import type { DetectedRoom, DetectedSpaceType, DetectionPreset } from '@/model/floorPlanDetection'
 import type { FloorPlanImport, OpeningDiagnosticReason } from '@/model/floorPlanImport'
 
 export const PRESET_LABEL: Record<DetectionPreset, string> = {
@@ -13,13 +13,14 @@ export const PRESET_LABEL: Record<DetectionPreset, string> = {
 
 export const SPACE_LABEL: Record<DetectedSpaceType, string> = {
   indoor: msg('Room'),
+  garage: msg('Garage'),
+  balcony: msg('Balcony'),
   patio: msg('Patio'),
   garden: msg('Garden'),
   lawn: msg('Lawn'),
 }
 
 export const roomLabel = (room: DetectedRoom) => room.name || t('Room {n}', { n: room.id })
-export const spaceOf = (room: DetectedRoom) => room.spaceType ?? inferredSpaceType(room.name)
 
 export const OPENING_REASON: Record<Exclude<OpeningDiagnosticReason, 'accepted'>, string> = {
   'invalid-shape': msg('Shape is too short, too thick, or outside the supported size range.'),

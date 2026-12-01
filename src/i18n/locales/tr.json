@@ -2192,5 +2192,9 @@
  "Replace the current floor plan with {name}? A copy of it stays under Other saved drafts.": "Geçerli kat planı {name} ile değiştirilsin mi? Bir kopyası \"Diğer kayıtlı taslaklar\" bölümünde kalır.",
  "A copy of this floor plan could not be kept. Save a project file first if you may need it again.": "Bu kat planının kopyası saklanamadı. Yeniden gerekebilecekse önce bir proje dosyası kaydedin.",
  "Remove without a copy": "Kopyasız kaldır",
- "Remove? A copy is kept. Click again": "Kaldırılsın mı? Bir kopyası saklanır. Tekrar tıklayın"
+ "Remove? A copy is kept. Click again": "Kaldırılsın mı? Bir kopyası saklanır. Tekrar tıklayın",
+ "Area: {name}": "Alan: {name}",
+ "Balconies are generated roofless, with a railing.": "Balkonlar çatısız ve korkuluklu oluşturulur.",
+ "{area} (linked to {room})": "{area} ({room} ile bağlantılı)",
+ "Suggested from the room name. Change it here if it is wrong.": "Oda adına göre önerildi. Yanlışsa buradan değiştirebilirsin."
 }

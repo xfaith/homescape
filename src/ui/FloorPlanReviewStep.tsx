@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 import { CheckCircle2, ChevronRight, Maximize2 } from 'lucide-react'
 import { t, tn } from '@/i18n'
 import { HINGED_DOOR } from '@/model/catalog'
+import type { AreaLink } from '@/model/floorPlanAreas'
+import { spaceOf } from '@/model/floorPlanDetection'
 import type { FloorPlanEditorSession } from '@/model/floorPlanEditor'
 import { outdatedReasons, type ReviewTask } from '@/model/floorPlanGuide'
 import type { FloorPlanImport, OpeningDiagnosticReason } from '@/model/floorPlanImport'
@@ -11,7 +13,7 @@ import type { ReferencePlan } from '@/model/referencePlan'
 import type { Item } from '@/model/types'
 import { formatArea, formatLength, formatThickness, useUnits } from '@/model/units'
 import { FloorCheck } from './FloorPlanGuide'
-import { OPENING_KIND_LABEL, OPENING_REASON, roomLabel, SPACE_LABEL, spaceOf } from './floorPlanLabels'
+import { OPENING_KIND_LABEL, OPENING_REASON, roomLabel, SPACE_LABEL } from './floorPlanLabels'
 import { openStep, useFloorEmpty } from './useFloorPlanGuide'
 import { FloorPlanReadiness, GeneratedDoorEditor } from './GeneratedFloorPlanReview'
 import { GeneratedGeometrySvg } from './GeneratedFloorPlanPreview'
@@ -21,6 +23,9 @@ interface Props {
   plan: ReferencePlan
   session: FloorPlanEditorSession
   tasks: ReviewTask[]
+  /** Home Assistant areas by room, and their names */
+  links: ReadonlyMap<number, AreaLink>
+  areaNames: ReadonlyMap<string, string>
   /** Actions of the selected room */
   actions: ReactNode
   preview: FloorPlanImport | null
@@ -44,7 +49,7 @@ interface Props {
 type Switch = 'cleanGeometry' | 'includeDoors' | 'adaptiveDoorWidths' | 'narrowOpenings' | 'includeWindows' | 'strictOpenings'
 
 export function FloorPlanReviewStep(props: Props) {
-  const { planKey, plan, session, tasks, preview, issues, busy, error, selectedDoor } = props
+  const { planKey, plan, session, tasks, links, areaNames, preview, issues, busy, error, selectedDoor } = props
   const units = useUnits()
   const empty = useFloorEmpty()
   const rooms = session.rooms ?? []
@@ -92,6 +97,7 @@ export function FloorPlanReviewStep(props: Props) {
               className={`grid min-w-0 gap-0.5 rounded-lg border px-2 py-1.5 text-left ${session.selectedRoom === room.id ? 'border-brand bg-brand-50' : 'border-transparent hover:bg-surface-2'}`}>
               <span className="flex min-w-0 justify-between gap-2 font-semibold"><span className="truncate">{roomLabel(room)}</span><span className="shrink-0">{formatArea(room.area, units)}</span></span>
               <span className="text-ink-3">{formatLength(room.widthM, units)} × {formatLength(room.depthM, units)}{spaceOf(room) !== 'indoor' ? ` · ${t(SPACE_LABEL[spaceOf(room)])}` : ''}</span>
+              {links.has(room.id) && <span data-room-link={links.get(room.id)!.areaId} className="truncate text-ink-3">{t('Area: {name}', { name: areaNames.get(links.get(room.id)!.areaId) ?? '' })}</span>}
             </button>
           ))}
         </div>

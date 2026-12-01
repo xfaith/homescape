@@ -3,7 +3,7 @@ import { useFloorPlanEditor } from './floorPlanEditor'
 import { imageBackground } from './floorPlanPolarity'
 import { affine, compose, depthAt, IDENTITY, invert, isAffine, isIdentity, project, projectLine, rectangleAspect, squareToCorners, UNIT_CORNERS, type Corners, type Projection } from './floorPlanProjection'
 import { remapRooms } from './floorPlanRegions'
-import { MAX_REFERENCE_WIDTH, MAX_TEXTURE_SIZE, MIN_REFERENCE_WIDTH, useReferencePlan, type ImageAdjustment, type ReferencePlan, type ScaleMeasurement } from './referencePlan'
+import { MAX_REFERENCE_WIDTH, MAX_TEXTURE_SIZE, MIN_REFERENCE_WIDTH, useReferencePlan, workingImage, type ImageAdjustment, type ReferencePlan, type ScaleMeasurement } from './referencePlan'
 
 /*
  * Cropping, turning and straightening a reference image, also a photo taken at an angle. The uploaded image (`source`) is never changed: the working
@@ -147,28 +147,25 @@ function changeView(key: string, toOld: Projection, { reset = false, aspect: str
   const placed = plan.scaleSource !== 'none'
   const rescale = straightened !== undefined || !isAffine(toOld)
   let width = plan.width, aspect = straightened ?? source.width / source.height
-  let pixelWidth: number
   let skewed = false
-  if (rescale) {
-    // Enough pixels for the side that shows the most detail
-    pixelWidth = reset ? source.width : Math.max(sides[0], sides[2], Math.max(sides[1], sides[3]) * aspect)
-  } else {
+  if (!rescale) {
     const unit = toOld[8]
     const right = { x: (toOld[0] / unit) * plan.width, y: ((toOld[3] / unit) * plan.width) / positive(plan.aspect) }
     const down = { x: (toOld[1] / unit) * plan.width, y: ((toOld[4] / unit) * plan.width) / positive(plan.aspect) }
     const across = Math.hypot(right.x, right.y), depth = Math.hypot(down.x, down.y)
     if (placed && (across < MIN_REFERENCE_WIDTH || across > MAX_REFERENCE_WIDTH)) return false
     aspect = across / depth
-    pixelWidth = (across * plan.image.width) / plan.width
     if (placed) width = across
     // Undoing a straightened image that was corrected for stretching leaves it slightly skewed: no longer an exact scale
     skewed = Math.abs(right.x * down.x + right.y * down.y) > across * depth * 0.005
   }
   if (!(aspect > 0 && Number.isFinite(aspect))) return false
+  // Enough pixels for the side that shows the most detail of the upload, however small the image was before
+  const pixelWidth = rescale && reset ? source.width : Math.max(sides[0], sides[2], Math.max(sides[1], sides[3]) * aspect)
   const shrink = Math.min(1, MAX_TEXTURE_SIZE / Math.max(pixelWidth, pixelWidth / aspect))
   // The upload itself when nothing is left to change: no rounded size, no second drawing
   const original = reset && Math.abs((aspect * source.height) / source.width - 1) < 0.005
-  const image = original ? source : renderImage(source, toSource, pixelWidth * shrink, (pixelWidth / aspect) * shrink)
+  const image = original ? workingImage(source) : renderImage(source, toSource, pixelWidth * shrink, (pixelWidth / aspect) * shrink)
   if (!image) return false
   const middle = { x: 0.5, y: 0.5 }
   const center = !rescale ? imageToWorld(plan, project(toOld, middle)) : { x: plan.x, z: plan.z }

@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { t } from '@/i18n'
+import { useHa } from '@/ha/store'
+import type { HaArea } from '@/ha/types'
+import { linkAreas } from '@/model/floorPlanAreas'
 import { rankDetections } from '@/model/floorPlanAuto'
-import { DETECTION_PRESETS, finishDetection, inferredSpaceType, mergeDetectedRooms, type BoundaryEdit, type DetectedRoom, type DetectionOptions, type DetectionPreset, type DetectionResult } from '@/model/floorPlanDetection'
+import { DETECTION_PRESETS, finishDetection, mergeDetectedRooms, type BoundaryEdit, type DetectedRoom, type DetectionOptions, type DetectionPreset, type DetectionResult } from '@/model/floorPlanDetection'
 import { detectRooms, isAbort } from '@/model/floorPlanDetector'
 import type { Point2 } from '@/model/floorPlanCoordinates'
 import { createFloorPlanEditorSession, useFloorPlanEditor, type FloorPlanEditorSession } from '@/model/floorPlanEditor'
@@ -17,6 +20,7 @@ import { useView } from '@/scene/camera'
 import { kick, markShadows } from '@/scene/frame'
 import { FloorPlanAreaAnswer } from './FloorPlanAreaAnswer'
 import { FloorPlanDetectStep } from './FloorPlanDetectStep'
+import { roomLabel } from './floorPlanLabels'
 import { openStep } from './useFloorPlanGuide'
 import { FloorPlanReviewStep } from './FloorPlanReviewStep'
 import { RoomActions, type RoomChanges } from './FloorPlanRoomActions'
@@ -28,6 +32,7 @@ import { PlanTypeChoices } from './PlanTypeChoices'
 const MIN_CLOSING = 0.1
 
 const NEW_SESSION = createFloorPlanEditorSession()
+const NO_AREAS: HaArea[] = []
 
 /** Results of the automatic plan type, with everything they were made from */
 interface Choices {
@@ -51,6 +56,9 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
   const current = useCallback((): FloorPlanEditorSession => useFloorPlanEditor.getState().sessions[sessionKey] ?? NEW_SESSION, [sessionKey])
   const save = useCallback((patch: Partial<FloorPlanEditorSession>) => useFloorPlanEditor.getState().save(sessionKey, patch), [sessionKey])
   const level = useLayout(activeLevel)
+  const levels = useLayout(s => s.layout?.levels)
+  const areas = useHa(s => s.registry?.areas) ?? NO_AREAS
+  const live = useHa(s => s.source?.kind === 'live')
   const { rooms, wallMask, selectedRoom, includeDoors, includeWindows, narrowOpenings, adaptiveDoorWidths, cleanGeometry, strictOpenings } = session
 
   const [detecting, setDetecting] = useState(false)
@@ -82,6 +90,17 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
   const candidate = plan.step === 'detect' ? shownChoices?.results[shownIndex]?.result : undefined
   const selectedDoor = preview?.items.find(item => item.id === selectedItemId && item.kind === 'door') ?? null
   const issues = preview ? validateFloorPlanImport(preview) : []
+
+  // Which area every room gets, found again when a name, a choice or the connection changes
+  const { links, owners, areaNames } = useMemo(() => {
+    const owners = new Map((levels ?? []).flatMap(entry => entry.rooms).flatMap(room => room.areaId ? [[room.areaId, room.name] as const] : []))
+    const links = linkAreas(rooms ?? [], areas, new Set(owners.keys()), live)
+    for (const room of rooms ?? []) {
+      const link = links.get(room.id)
+      if (link) owners.set(link.areaId, roomLabel(room))
+    }
+    return { links, owners, areaNames: new Map(areas.map(area => [area.area_id, area.name])) }
+  }, [rooms, levels, areas, live])
 
   // Leaving the floor stops the background work
   useEffect(() => () => running.current?.abort(), [])
@@ -249,11 +268,10 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
   const changeRoom = (id: number, change: (room: DetectedRoom) => DetectedRoom) => changeRooms(all => all.map(room => room.id === id ? { ...change(room), unclear: undefined } : room))
 
   const changes: RoomChanges = {
-    rename: (id, name) => changeRoom(id, room => {
-      const inferred = inferredSpaceType(name)
-      return { ...room, name: name || undefined, ...(!room.spaceType && inferred !== 'indoor' ? { spaceType: inferred, typeSet: true } : {}) }
-    }),
+    // Type and area follow the name until the user chooses them
+    rename: (id, name) => changeRoom(id, room => ({ ...room, name: name || undefined })),
     setType: (id, spaceType) => changeRoom(id, room => ({ ...room, spaceType, typeSet: true })),
+    setArea: (id, areaId) => changeRoom(id, room => ({ ...room, areaId })),
     confirm: id => changeRoom(id, room => room),
     exclude: id => {
       const room = current().rooms?.find(entry => entry.id === id)
@@ -325,7 +343,12 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
       setImportError(t('Generate into an empty level to protect existing rooms and items.'))
       return
     }
-    state.setLayout({ ...state.layout, levels: state.layout.levels.map(l => l.id === target.id ? { ...l, rooms: preview.rooms, items: preview.items } : l) }, state.unplaced)
+    // Generated rooms are in the order of the detected ones
+    const generated = preview.rooms.map((room, index) => {
+      const link = rooms?.[index] && links.get(rooms[index].id)
+      return link ? { ...room, areaId: link.areaId } : room
+    })
+    state.setLayout({ ...state.layout, levels: state.layout.levels.map(l => l.id === target.id ? { ...l, rooms: generated, items: preview.items } : l) }, state.unplaced)
     state.setLevel(target.id)
     state.setMode('edit')
     useReferencePlan.getState().update(sessionKey, { visible: false, open: false })
@@ -353,7 +376,7 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
     onShowGap={showGap} onCloseGap={closeGap} onRestore={restoreExcluded} onClose={() => setAsked(null)} />
   const answer = shownAnswer?.answer
 
-  const actions = chosen && <RoomActions room={chosen} canMerge={(rooms?.length ?? 0) > 1} merging={merging === chosen.id} changes={changes} />
+  const actions = chosen && <RoomActions room={chosen} areas={{ areas, link: links.get(chosen.id), owners }} canMerge={(rooms?.length ?? 0) > 1} merging={merging === chosen.id} changes={changes} />
 
   return (
     <>
@@ -419,6 +442,8 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
         plan={plan}
         session={session}
         tasks={reviewTasks(session, preview)}
+        links={links}
+        areaNames={areaNames}
         actions={actions}
         preview={preview}
         issues={issues}

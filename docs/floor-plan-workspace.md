@@ -31,7 +31,9 @@ Tests read this state through `window.__homescape.floorPlan()`. They never impor
 
 ## Image changes
 
-The uploaded image (`source`) never changes. The working `image` is always drawn from it through one map, `toSource`, so repeated changes lose no quality and "Go back to the whole uploaded image" is exact. Measured lines, painted edits and unapplied lines move through the same map. Points outside a crop are kept, so resetting the crop brings them back, and the detector draws such strokes in their true direction. Rooms are moved on a 1000 x 1000 grid (`remapRooms`), with merged pieces kept apart. Sizes in metres do not change. Undo steps hold masks of the old image, so they are cleared, and the mask is removed: rooms must be detected again before a plan can be generated. `revision` counts image changes, and a detection that was started on another revision is dropped.
+The uploaded image (`source`) is kept with up to 4096 px per side and 8 megapixels, and the working `image` with up to 2048 px per side (`workingImage`). Detection uses at most 1024 px, so one floor cropped out of a sheet with several keeps enough detail: a new view gets as many pixels as the source has there. Older versions open such a draft too and only shrink its source.
+
+The uploaded image never changes. The working `image` is always drawn from it through one map, `toSource`, so repeated changes lose no quality and "Go back to the whole uploaded image" is exact. Measured lines, painted edits and unapplied lines move through the same map. Points outside a crop are kept, so resetting the crop brings them back, and the detector draws such strokes in their true direction. Rooms are moved on a 1000 x 1000 grid (`remapRooms`), with merged pieces kept apart. Sizes in metres do not change. Undo steps hold masks of the old image, so they are cleared, and the mask is removed: rooms must be detected again before a plan can be generated. `revision` counts image changes, and a detection that was started on another revision is dropped.
 
 ### Photos taken at an angle
 
@@ -93,7 +95,7 @@ The score looks at how complete the outline is, how much of it is rooms and wall
 
 ## Detecting again
 
-Nothing is replaced until a new detection has succeeded. It is one undo step, which also restores its settings. A detection that throws, or that finds no rooms when there were some, changes nothing and says so. Painted edits are applied again. `carryRoomEdits` brings room names, types the user chose (`typeSet`), merges and exclusions over by common area:
+Nothing is replaced until a new detection has succeeded. It is one undo step, which also restores its settings. A detection that throws, or that finds no rooms when there were some, changes nothing and says so. Painted edits are applied again. `carryRoomEdits` brings room names, types the user chose (`typeSet`), chosen areas, merges and exclusions over by common area:
 
 - Every new region is matched with the earlier piece it shares most area with. Below 25% it is new: a name never jumps to an unrelated region.
 - Merges are kept per detected piece (`pieceRuns`), so a wall drawn inside a merged room still splits it. The largest part keeps the name and number.
@@ -110,7 +112,7 @@ A floor plan is saved in the browser (IndexedDB `homescape-floor-plans`, one dra
 - Nothing is written to a floor's draft before that draft was read. A failed read is not "no draft".
 - Data that cannot be read, or that comes from a newer version, is never overwritten on its own. New work is not saved until the user chooses to replace it, and the old draft then stays as a copy.
 - Each save checks, in the same transaction, that the stored version (`rev`) is the one this tab knows. Otherwise the user chooses between the two versions, and the other one stays as a copy.
-- Data is checked with `readProject` before it is saved too, so nothing is stored that could not be opened again. When you add a field, give it a range that covers every value the app can produce. To change the format, raise `PROJECT_VERSION` and convert older versions when reading. Version 2 stores `toSource` as a projection; version 1 (six numbers) is converted when it is opened and saved as version 2 with the next change.
+- Data is checked with `readProject` before it is saved too, so nothing is stored that could not be opened again. When you add a field, give it a range that covers every value the app can produce. To change the format, raise `PROJECT_VERSION` and convert older versions when reading. Version 2 stores `toSource` as a projection; version 1 (six numbers) is converted when it is opened. Version 3 adds the room types garage and balcony and `areaId`. Older data is saved as the current version with the next change.
 - Before a floor plan is replaced or removed, a copy of it is stored (`keepBeforeRemoving`, key `removed:`). Replacing makes the copy only after the new file was opened, and replaces nothing when the copy fails. Removing then asks once more whether to go on without a copy. The newest five of these copies stay. Copies from a conflict (`kept:`) are never deleted on their own.
 - A draft is deleted only when its reference is removed (two clicks). A plan that moves to another floor is stored there before its old draft is deleted. Drafts of removed floors and kept copies are under "Other saved drafts".
 
@@ -140,7 +142,7 @@ The workspace overlay and the generated preview both use a 1000-unit width and a
 - Select chooses a detected room and shows its actions next to it. A click anywhere else explains why that place is no room (a drag does not). The explanation is in the bottom corner that hides fewer gaps, and on narrow screens in the side panel.
 - Showing a gap or an entry of the review list centers it in the part of the plan that the toolbar and, on narrow screens, the side panel leave visible.
 - Wall, door, wall-opening, window, virtual-boundary and erase strokes are passed to the existing detector.
-- Outdoor boundary strokes are physical enclosure edges. A closed lime boundary creates a detected region classified as a roofless patio by default; its room actions can change it to garden or lawn.
+- Outdoor boundary strokes are physical enclosure edges. A closed lime boundary creates a detected region classified as a roofless patio by default; its room actions can change it to another type.
 - `Ctrl/Cmd+Z` restores the previous correction snapshot.
 - Escape first cancels a stroke in progress, then closes the explanation of an area, then works like **Return to 3D**, which hides the workspace without clearing its session.
 - Preparing the generated geometry automatically opens a central review surface while leaving generation settings in the inspector. The review surface uses the same viewport as the editor (`useFloorPlanViewport`: fit, wheel, pinch and button zoom, drag to pan), so image, mask and geometry always keep the image's proportions and line up. Escape closes it. It draws each hinged door's selected swing direction.
@@ -152,6 +154,19 @@ The central review surface has four coordinate-aligned layers: the reference ima
 Generated doors are selectable before committing the native layout. The inspector can change a selected door between hinged and doorless-opening types, adjust its supported width, select its hinge, and choose inward or outward swing. Each change creates a new preview value and passes through the native `checkItem` placement rules; rejected changes leave the prior preview untouched. These adjustments affect generation only and do not rewrite the corrected detection mask.
 
 `model/floorPlanReview.ts` produces the readiness report. Structural errors such as overlapping rooms or invalid generated door placement disable generation. Detection uncertainty, including rejected or unmatched opening candidates and incomplete virtual-boundary matches, remains a warning so the user can review it without being blocked. Generation always commits the exact reviewed preview.
+
+### Wall positions
+
+`floorPlanImport.ts` decides on a grid of about 10 cm cells which rooms touch where. It closes walls between rooms and puts small offsets on shared lines. `floorPlanLines.ts > exactPartition` then moves the lines to their exact places:
+
+- A wall between two rooms goes to its middle. An outer wall goes half a native wall (`WALL_IN`) outside the room's inner face, so the room inside has its real size. Outdoor spaces have no wall there, so they end where they were drawn. The median over all rows of a wall counts, and a few stray rows do not move it.
+- Walls that touch stay on one line, so no steps appear. Walls of one grid line that do not touch get their own lines when they differ by more than 8 cm.
+- Lines never pass each other and stay at least 10 cm apart (or as close as the grid had them), because `wallRuns` looks 5 cm beyond a wall. Lines that would come too close share one place again and then go back to the grid, the one with less wall first.
+- Rooms are still built from cells, so they cannot overlap, and no room is lost. Coordinates are whole millimetres.
+
+Native walls are always 10 cm thick. Next to a thicker wall between two rooms, both rooms become larger by half of the difference: their positions are right, and this cannot be avoided.
+
+A window candidate more than 10 cm inside its room is furniture along the wall and is not placed (`MAX_INWARD`). Door candidates often include their swing, so this does not apply to them.
 
 A standard 1 m indoor door requires at least 1.3 m of shared wall, including corner clearance. Automatic standard-door placement uses this minimum. The readiness report warns about shorter shared segments so the user can choose an adaptive narrow door or a doorless wall opening without silently distorting room geometry.
 
@@ -171,7 +186,20 @@ The inspector reports raw door, window and manual wall-opening component counts 
 
 ## Outdoor spaces
 
-Detected regions can be classified in Room actions as indoor, patio, garden or lawn. Outdoor names in the app's languages (garden, jardín, bahçe, balcony, terraza, rasen...) are inferred when a room is renamed, matched on Unicode word edges, and the explicit selector remains authoritative. Patio uses paving; garden and lawn use grass. All three generate using Homescape's native open `garden` room type, so they have no walls or roof while an adjacent indoor room retains its exterior wall.
+Detected regions can be classified in Room actions as room, garage, balcony, patio, garden or lawn. Until the user chooses a type (or an outdoor boundary sets one), it follows the room's name (`spaceOf`): garage and outdoor names in the app's languages (garden, jardín, bahçe, balcony, terraza, rasen...) are matched on Unicode word edges. The type is not stored with the name, so renaming a room changes it again. Always use `spaceOf` and `isOutdoorSpace`, never `spaceType` alone.
+
+Indoor rooms get the floor the automatic plan would give a room of that name (`generate.ts > indoorFloor`: tile in a kitchen or bathroom, carpet in a bedroom). A garage gets a concrete floor and the native type `garage`; a balcony gets a deck and the native type `balcony`, with a railing. Patio uses paving; garden and lawn use grass. These three generate using Homescape's native open `garden` room type, so they have no walls or roof while an adjacent indoor room retains its exterior wall.
+
+## Home Assistant areas
+
+Generated rooms are linked to Home Assistant areas (`Room.areaId`). `floorPlanAreas.ts > linkAreas` finds the areas again whenever rooms, names, the plan or the area list change, and Review shows the result before anything is generated. Only choices of the user are stored (`DetectedRoom.areaId`: an area, or null for none).
+
+- An area is suggested only when exactly one room and exactly one area have the name (ignoring case, spaces and punctuation). Kitchens, living rooms and garages also match under another name or in another language, when there is only one of each. "Bedroom 1" never matches "Bedroom 2": a wrong link shows another room's temperature, a missing one only takes a click.
+- Areas that other rooms of the home have already are never suggested, but can be chosen. The list names those rooms.
+- Suggestions need a live connection, since the demo's areas are not the user's. A chosen area that is not in the area list links nothing.
+- Area names are also offered while a room name is typed. Nothing is written to Home Assistant.
+
+## Generation
 
 Generation still refuses to replace a non-empty level. A successful generation uses the current corrected rooms and mask, commits the resulting native layout, hides the reference plane, exits top-down plan mode and frames the home with the normal angled 3D camera.
 

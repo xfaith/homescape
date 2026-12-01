@@ -2192,5 +2192,9 @@
  "Replace the current floor plan with {name}? A copy of it stays under Other saved drafts.": "Aktuellen Grundriss durch {name} ersetzen? Eine Kopie bleibt unter „Andere gespeicherte Entwürfe“.",
  "A copy of this floor plan could not be kept. Save a project file first if you may need it again.": "Von diesem Grundriss konnte keine Kopie gespeichert werden. Speichere vorher eine Projektdatei, falls du ihn noch brauchst.",
  "Remove without a copy": "Ohne Kopie entfernen",
- "Remove? A copy is kept. Click again": "Entfernen? Eine Kopie bleibt erhalten. Noch einmal klicken"
+ "Remove? A copy is kept. Click again": "Entfernen? Eine Kopie bleibt erhalten. Noch einmal klicken",
+ "Area: {name}": "Bereich: {name}",
+ "Balconies are generated roofless, with a railing.": "Balkone werden ohne Dach und mit Geländer erzeugt.",
+ "{area} (linked to {room})": "{area} (verknüpft mit {room})",
+ "Suggested from the room name. Change it here if it is wrong.": "Anhand des Raumnamens vorgeschlagen. Du kannst es hier ändern, falls es nicht stimmt."
 }

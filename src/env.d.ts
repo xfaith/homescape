@@ -38,7 +38,7 @@ interface Window {
     /** Doors opened by walkers (scene/doorTraffic.ts): door position keys "x,z" */
     doorTraffic: () => Promise<string[]>
     /** Source that imitates a live Home Assistant connection (dev/fakeLive.ts); received service calls in fakeLiveCalls(); demo() goes back */
-    fakeLive: () => Promise<boolean>
+    fakeLive: (areas?: { area_id: string; name: string }[]) => Promise<boolean>
     /** Home plan sync (ha/planSync.ts): status, this device's record, last seen Home Assistant version */
     sync: () => Promise<{ status: string; at: string | null; conflict: unknown; meta: { device: string; base: string | null; sig: string | null; editedAt: string | null }; remote: { updatedAt: string; device: string; homes: number } | null }>
     /** The plan in the fake live source's Home Assistant storage (a given value is stored as if another device wrote it) */

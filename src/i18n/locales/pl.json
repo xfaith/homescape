@@ -2192,5 +2192,9 @@
  "Replace the current floor plan with {name}? A copy of it stays under Other saved drafts.": "Zastąpić obecny plan plikiem {name}? Kopia zostanie w sekcji „Inne zapisane wersje robocze”.",
  "A copy of this floor plan could not be kept. Save a project file first if you may need it again.": "Nie udało się zachować kopii tego planu. Jeśli może się jeszcze przydać, najpierw zapisz plik projektu.",
  "Remove without a copy": "Usuń bez kopii",
- "Remove? A copy is kept. Click again": "Usunąć? Kopia zostanie zachowana. Kliknij ponownie"
+ "Remove? A copy is kept. Click again": "Usunąć? Kopia zostanie zachowana. Kliknij ponownie",
+ "Area: {name}": "Obszar: {name}",
+ "Balconies are generated roofless, with a railing.": "Balkony są tworzone bez dachu, z balustradą.",
+ "{area} (linked to {room})": "{area} (połączony z: {room})",
+ "Suggested from the room name. Change it here if it is wrong.": "Propozycja na podstawie nazwy pokoju. Jeśli jest błędna, zmień ją tutaj."
 }

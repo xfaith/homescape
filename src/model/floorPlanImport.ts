@@ -1,10 +1,12 @@
 import type { ReferencePlan } from './referencePlan'
-import { detectedSpaceFloor, inferredSpaceType, VIRTUAL_BOUNDARY_RGB, WALL_OPENING_RGB, type DetectedRoom } from './floorPlanDetection'
+import { isOutdoorSpace, spaceOf, VIRTUAL_BOUNDARY_RGB, WALL_OPENING_RGB, type DetectedRoom, type DetectedSpaceType } from './floorPlanDetection'
+import { indoorFloor } from './generate'
 import type { Item, Rect, Room } from './types'
 import { APERTURE_INSET, doorSides, inRoom, WALL_IN, wallRuns } from './geometry'
 import { checkItem } from './rules'
 import { uid } from './ids'
 import { imageToWorld } from './floorPlanCoordinates'
+import { exactPartition } from './floorPlanLines'
 import { regionRuns } from './floorPlanRegions'
 import { doorWidth, HINGED_DOOR, isSlidingDoor, isWallOpening, SLIDING_DOOR, STANDARD_DOOR_WALL_MIN, WALL_OPENING } from './catalog'
 import { t } from '@/i18n'
@@ -118,6 +120,27 @@ export function fitDoorSwingCombination(rooms: Room[], fixedItems: Item[], doors
   return search(0)
 }
 
+/**
+ * A window detected farther than this inside its room (m) is furniture along the wall: an outer wall lies at and beyond
+ * the boundary. Doors are often found together with their swing, which does reach into the room.
+ */
+const MAX_INWARD = 0.1
+
+/** Cells per side: enough for 10 cm cells in an image of the largest allowed width */
+const MAX_CELLS = 1000
+
+/** Type and floor of a generated room. A patio lies on the ground: a terrace would get a railing. */
+function roomLook(space: DetectedSpaceType, name = ''): Pick<Room, 'type' | 'floor'> {
+  switch (space) {
+    case 'indoor': return { floor: indoorFloor(name) }
+    case 'garage': return { type: 'garage', floor: 'concrete' }
+    case 'balcony': return { type: 'balcony', floor: 'deck' }
+    case 'patio': return { type: 'garden', floor: 'paving' }
+    case 'garden':
+    case 'lawn': return { type: 'garden', floor: 'grass' }
+  }
+}
+
 // Native rooms are orthogonal. Never silently change the reference rotation.
 export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom[], mask: ImageData, options: OpeningOptions | boolean = false): FloorPlanImport {
   const turns = Math.round(plan.rotation / 90)
@@ -125,13 +148,14 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
   const depth = plan.width / plan.aspect
   const enabled: OpeningOptions=typeof options==='boolean'?{doors:options,windows:options}:options
   if (!(plan.width > 0 && depth > 0 && Number.isFinite(depth))) throw new UserError(t('Invalid reference scale.'))
-  const nx = Math.min(400, Math.max(1, Math.ceil(plan.width / 0.10)))
-  const nz = Math.min(400, Math.max(1, Math.ceil(depth / 0.10)))
+  const nx = Math.min(MAX_CELLS, Math.max(1, Math.ceil(plan.width / 0.10)))
+  const nz = Math.min(MAX_CELLS, Math.max(1, Math.ceil(depth / 0.10)))
   const dx = plan.width / nx, dz = depth / nz
   const cells = new Int32Array(nx * nz)
   // The detector emits exact scanline rectangles in a normalized SVG coordinate space.
+  const regions = detected.map(room => regionRuns(room.regionPath))
   for (let i = 0; i < detected.length; i++) {
-    for (const [x, y, w, h] of regionRuns(detected[i].regionPath)) {
+    for (const [x, y, w, h] of regions[i]) {
       const a = Math.max(0, Math.ceil(x / 1000 * nx - .5)), b = Math.min(nx, Math.ceil((x+w)/1000*nx-.5))
       const c = Math.max(0, Math.ceil(y / 1000 * nz - .5)), d = Math.min(nz, Math.ceil((y+h)/1000*nz-.5))
       for (let z = c; z < d; z++) for (let x = a; x < b; x++) cells[z*nx+x] = i+1
@@ -255,20 +279,31 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
   }
   const angle = turns * Math.PI / 2, cos = Math.round(Math.cos(angle)), sin = Math.round(Math.sin(angle))
   const world = (x: number, z: number) => imageToWorld(plan, { x: x / plan.width, y: z / depth })
+  // The grid only decides which rooms touch where: its lines go to the exact places of their walls
+  const spaces = detected.map(spaceOf)
+  const exact = exactPartition({
+    cells, nx, nz,
+    xs: Float64Array.from({ length: nx + 1 }, (_, line) => line * dx),
+    zs: Float64Array.from({ length: nz + 1 }, (_, line) => line * dz),
+  }, {
+    regions, open: spaces.map(isOutdoorSpace),
+    width: mask.width, height: mask.height, barrier: index => mask.data[index * 4 + 3] > 0,
+  })
   const rect = (x: number,z: number,w: number,d: number): Rect => {
-    const a=world(x*dx,z*dz), b=world((x+w)*dx,(z+d)*dz)
-    const r=(v:number)=>Math.round(v*100000)/100000
+    const a=world(exact.xs[x],exact.zs[z]), b=world(exact.xs[x+w],exact.zs[z+d])
+    // Whole millimetres: the same edge gets the same number in every room
+    const r=(v:number)=>Math.round(v*1000)/1000
     const left=r(Math.min(a.x,b.x)), top=r(Math.min(a.z,b.z))
-    return {x:left,z:top,w:r(Math.max(a.x,b.x))-left,d:r(Math.max(a.z,b.z))-top}
+    return {x:left,z:top,w:r(r(Math.max(a.x,b.x))-left),d:r(r(Math.max(a.z,b.z))-top)}
   }
   // Coalesce identical horizontal intervals across consecutive rows.
   const parts: Rect[][] = detected.map(()=>[])
   let active = new Map<string,{id:number;x:number;z:number;w:number;d:number}>()
-  for(let z=0;z<=nz;z++) {
+  for(let z=0;z<=exact.nz;z++) {
     const next = new Map<string,{id:number;x:number;z:number;w:number;d:number}>()
-    if(z<nz) for(let x=0;x<nx;) {
-      const id=cells[z*nx+x], start=x++
-      while(x<nx && cells[z*nx+x]===id)x++
+    if(z<exact.nz) for(let x=0;x<exact.nx;) {
+      const id=exact.cells[z*exact.nx+x], start=x++
+      while(x<exact.nx && exact.cells[z*exact.nx+x]===id)x++
       if(!id)continue
       const key=`${id}:${start}:${x}`, old=active.get(key)
       next.set(key,old?{...old,d:old.d+1}:{id,x:start,z,w:x-start,d:1})
@@ -279,8 +314,8 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
   const rooms: Room[] = detected.flatMap((r,i)=>{
     const sorted=parts[i].sort((a,b)=>b.w*b.d-a.w*a.d), [main,...extra]=sorted
     if(!main) return []
-    const space = r.spaceType ?? inferredSpaceType(r.name)
-    return [{...main,id:uid('room'),name:r.name||t('Room {n}', { n: r.id }),floor:detectedSpaceFloor(space),...(space!=='indoor'?{type:'garden' as const}:{}),...(extra.length?{parts:extra}:{})}]
+    const space = spaces[i]
+    return [{...main,id:uid('room'),name:r.name||t('Room {n}', { n: r.id }),...roomLook(space,r.name),...(extra.length?{parts:extra}:{})}]
   })
   if(rooms.length!==detected.length) throw new UserError(t('Some detected rooms are too small to convert at this resolution.'))
   // Virtual strokes split the detection flood fill, but native Room.open is
@@ -400,12 +435,13 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
       const openingWidth = variant.width
       const half = openingWidth / 2 + WALL_IN + .03
       // A standard door needs the standard wall; narrower hinged doors exist precisely for shorter walls
-      const minimumWall = variant.type === 'hinged' ? (openingWidth >= 1 ? Math.max(2 * half, STANDARD_DOOR_WALL_MIN) : 2 * half + .1) : 2 * half
+      const minimumWall = variant.type === 'hinged' ? (openingWidth >= 1 ? Math.max(2 * half, STANDARD_DOOR_WALL_MIN) : 2 * half + .02) : 2 * half
       const candidates = walls.filter(r => r.horizontal === horizontal && fitsWall(variant, r) && r.a1 - r.a0 >= minimumWall).map(r => {
         const along = horizontal ? p.x : p.z, across = horizontal ? p.z : p.x
         const u = Math.max(r.a0 + half, Math.min(r.a1 - half, along))
-        return { r, u, dist: Math.hypot(across - r.line, along - u), shift: Math.abs(along - u) }
-      }).filter(c => c.dist <= (loose ? .35 : .30) && c.shift <= (loose ? .18 : .15)).sort((a, b) => a.dist - b.dist)
+        const inward = r.side === 'back' || r.side === 'left' ? across - r.line : r.line - across
+        return { r, u, dist: Math.hypot(across - r.line, along - u), shift: Math.abs(along - u), inward }
+      }).filter(c => (k !== 2 || c.inward <= MAX_INWARD) && c.dist <= (loose ? .35 : .30) && c.shift <= (loose ? .18 : .15)).sort((a, b) => a.dist - b.dist)
       if (candidates.length) foundWall = true
       for (const { r, u } of candidates) {
         if (placed.some(q => q.horizontal === horizontal && Math.abs(q.line - r.line) < .06 && Math.abs(q.u - u) < (q.width + openingWidth) / 2 + .08)) { duplicate = true; continue }

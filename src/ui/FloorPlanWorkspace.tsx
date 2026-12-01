@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent, type React
 import { Eraser, Eye, EyeOff, Focus, Hand, Info, Magnet, MousePointer2, RotateCcw, SquareDashed, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { msg, t } from '@/i18n'
 import { positive, type Point2 } from '@/model/floorPlanCoordinates'
-import type { BoundaryEdit, BoundaryTool, DetectedRoom } from '@/model/floorPlanDetection'
+import { isOutdoorSpace, spaceOf, type BoundaryEdit, type BoundaryTool, type DetectedRoom } from '@/model/floorPlanDetection'
 import type { PlanGap } from '@/model/floorPlanGaps'
 import type { PlanArea } from '@/model/floorPlanGuide'
 import type { ReferencePlan } from '@/model/referencePlan'
@@ -244,10 +244,10 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
             {showRooms && rooms?.map(room => {
               const selected = selectedRoom === room.id
               const dimmed = selectedRoom !== null && !selected
-              const outdoor = room.spaceType && room.spaceType !== 'indoor'
+              const space = spaceOf(room), outdoor = isOutdoorSpace(space)
               return <g key={room.id}>
                 {/* Region paths are written in a 1000 × 1000 space; scale them to the board's proportions */}
-                <path d={room.regionPath} transform={`scale(1 ${yScale})`} onClick={() => { if (tool === 'select') onSelectRoom(room.id) }} fill={selected ? '#6366f1' : outdoor ? room.spaceType === 'patio' ? '#eab308' : '#16a34a' : '#22c55e'} fillOpacity={selected ? 0.45 : dimmed ? 0.06 : 0.25} shapeRendering="crispEdges" />
+                <path d={room.regionPath} transform={`scale(1 ${yScale})`} onClick={() => { if (tool === 'select') onSelectRoom(room.id) }} fill={selected ? '#6366f1' : outdoor ? space === 'patio' || space === 'balcony' ? '#eab308' : '#16a34a' : '#22c55e'} fillOpacity={selected ? 0.45 : dimmed ? 0.06 : 0.25} shapeRendering="crispEdges" />
                 <text pointerEvents="none" x={room.labelX * 1000} y={room.labelY * boardHeight} textAnchor="middle" dominantBaseline="middle" fontSize={selected ? 30 : 24} fontWeight="bold" fill={selected ? '#4338ca' : outdoor ? '#166534' : '#15803d'} stroke="white" strokeWidth={4} paintOrder="stroke" opacity={dimmed ? 0.25 : 1}>{room.name || t('Room {n}', { n: room.id })}</text>
               </g>
             })}

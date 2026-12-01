@@ -1,5 +1,5 @@
 import { positive } from './floorPlanCoordinates'
-import { mergeDetectedRooms, type DetectedRoom } from './floorPlanDetection'
+import { mergeDetectedRooms, spaceOf, type DetectedRoom } from './floorPlanDetection'
 import { depthAt, project, type Projection } from './floorPlanProjection'
 
 /*
@@ -44,7 +44,7 @@ function eachCell(runs: Run[], grid: number, visit: (index: number) => void) {
 }
 
 /** Whether the user changed anything about a room that a new detection has to keep */
-const edited = (room: DetectedRoom) => Boolean(room.name || room.typeSet || (room.pieceRuns && room.pieceRuns.length > 1))
+const edited = (room: DetectedRoom) => Boolean(room.name || room.typeSet || room.areaId !== undefined || (room.pieceRuns && room.pieceRuns.length > 1))
 
 export interface CarriedRooms {
   rooms: DetectedRoom[]
@@ -145,13 +145,18 @@ export function carryRoomEdits(previous: DetectedRoom[], excluded: DetectedRoom[
       ...merged,
       id: before.id,
       name: before.name,
+      areaId: before.areaId,
       ...(before.typeSet ? { spaceType: before.spaceType, typeSet: true } : {}),
       unclear: before.unclear || guess || swallowed || undefined,
     })
   })
   // Ids stay unique and stable, so "Room 3" keeps its number
   let id = Math.max(0, ...previous.map(room => room.id))
-  for (const { entry, from } of fresh) rooms.push({ ...entry.room, id: ++id, ...(from?.typeSet ? { spaceType: from.spaceType, typeSet: true } : {}) })
+  for (const { entry, from } of fresh) {
+    // A part split off has no name that could say what it is
+    const typed = from && (from.typeSet || (!from.spaceType && spaceOf(from) !== 'indoor'))
+    rooms.push({ ...entry.room, id: ++id, ...(typed ? { spaceType: spaceOf(from), typeSet: true } : {}) })
+  }
   return { rooms: rooms.sort((a, b) => b.area - a.area), excluded: stillExcluded, lost }
 }
 

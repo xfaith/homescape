@@ -2,9 +2,11 @@ import { absorbLeftovers, closeLeaks, dropDoorsAlongWalls, interiorWindowsToDoor
 import { analyzeBackground, darkOnLight } from './floorPlanPolarity'
 import { paintStrokes, STROKE_KIND } from './floorPlanStrokes'
 import type { ReferencePlan } from './referencePlan'
-import type { FloorMaterial } from './types'
 
-export type DetectedSpaceType = 'indoor' | 'patio' | 'garden' | 'lawn'
+export const SPACE_TYPES = ['indoor', 'garage', 'balcony', 'patio', 'garden', 'lawn'] as const
+export type DetectedSpaceType = (typeof SPACE_TYPES)[number]
+/** Roofless, without walls of its own */
+export const isOutdoorSpace = (space: DetectedSpaceType) => space !== 'indoor' && space !== 'garage'
 
 export interface DetectedRoom {
   id: number
@@ -20,8 +22,10 @@ export interface DetectedRoom {
   regionPath: string
   labelX: number
   labelY: number
-  /** User classification for roofless outdoor areas. */
+  /** Set by the user or an outdoor boundary; without it the name decides (spaceOf) */
   spaceType?: DetectedSpaceType
+  /** Home Assistant area chosen by the user, null for none; without it one may be suggested (floorPlanAreas.ts) */
+  areaId?: string | null
   /** The user chose the type (an outdoor boundary also sets one, which a new detection may change) */
   typeSet?: boolean
   /** Merged rooms: number of path runs of each detected piece, in path order */
@@ -33,19 +37,23 @@ export interface DetectedRoom {
 // Room names are typed in the user's language, so outdoor words cover the app's languages. Word edges use Unicode
 // letters: JavaScript's \b only knows ASCII and would miss "jardín" or "bahçe".
 const words = (list: string) => new RegExp(`(?<![\\p{L}\\p{N}])(${list})(?![\\p{L}\\p{N}])`, 'u')
-const PATIO_WORDS = words('patio|terrace|deck|veranda|porch|balcony|terrasse|balkon|terraza|balcón|porche|terrazza|balcone|terras|varanda|terraço|taras|teras|террас[а-я]*|балкон[а-я]*|テラス|ベランダ|バルコニー|테라스|발코니|베란다|露台|阳台|陽台|बालकनी')
+const GARAGE_WORDS = words('garage|carport|garaje|cochera|autorimessa|garagem|garaż|garaj|гараж|ガレージ|車庫|차고|车库|車庫|गैराज')
+const BALCONY_WORDS = words('balcony|balkon|balcón|balcone|balcon|balkonas|varanda|балкон[а-я]*|ベランダ|バルコニー|발코니|베란다|阳台|陽台|बालकनी')
+const PATIO_WORDS = words('patio|terrace|deck|veranda|porch|terrasse|terraza|porche|terrazza|terras|terraço|taras|teras|террас[а-я]*|テラス|테라스|露台|टैरेस')
 const LAWN_WORDS = words('lawn|grass|rasen|césped|pelouse|prato|gazon|gramado|relvado|trawnik|çim|çimen|газон|芝生|잔디|草坪|लॉन')
 const GARDEN_WORDS = words('garden|yard|courtyard|backyard|garten|jardín|jardin|giardino|cortile|tuin|jardim|quintal|ogród|podwórze|bahçe|avlu|сад|двор|中庭|庭|정원|마당|花园|花園|院子|बगीचा|आंगन')
 
 export function inferredSpaceType(name = ''): DetectedSpaceType {
   const value = name.toLocaleLowerCase()
+  if (GARAGE_WORDS.test(value)) return 'garage'
+  if (BALCONY_WORDS.test(value)) return 'balcony'
   if (PATIO_WORDS.test(value)) return 'patio'
   if (LAWN_WORDS.test(value)) return 'lawn'
   if (GARDEN_WORDS.test(value)) return 'garden'
   return 'indoor'
 }
 
-export const detectedSpaceFloor = (space: DetectedSpaceType): FloorMaterial => space === 'patio' ? 'paving' : space === 'garden' || space === 'lawn' ? 'grass' : 'wood'
+export const spaceOf = (room: Pick<DetectedRoom, 'spaceType' | 'name'>) => room.spaceType ?? inferredSpaceType(room.name)
 
 export type BoundaryTool = 'wall' | 'outdoor' | 'door' | 'opening' | 'window' | 'erase' | 'virtual'
 /** Mask protocol: teal means a logical boundary, not a wall or an aperture. */
@@ -75,7 +83,7 @@ export function mergeDetectedRooms(first: DetectedRoom, second: DetectedRoom): D
   const area = first.area + second.area
   const pieces = (room: DetectedRoom) => room.pieceRuns ?? [room.regionPath.split('M').length - 1]
   return {
-    ...first, name: first.name ?? second.name, pieceRuns: [...pieces(first), ...pieces(second)], x, y, width, height, area,
+    ...first, name: first.name ?? second.name, areaId: first.areaId === undefined ? second.areaId : first.areaId, pieceRuns: [...pieces(first), ...pieces(second)], x, y, width, height, area,
     widthM: width * first.widthM / first.width,
     depthM: height * first.depthM / first.height,
     confidence: area / (width * first.widthM / first.width * height * first.depthM / first.height),

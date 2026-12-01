@@ -89,6 +89,12 @@ interface ReferenceState {
 const MAX_FILE_MB = 30
 export const MAX_TEXTURE_SIZE = 2048
 /**
+ * The uploaded image is kept larger than the one in use, so one floor cropped out of a sheet with several keeps its
+ * detail. The pixel limit keeps drafts and the memory of phones small (8 megapixels take 32 MB).
+ */
+export const MAX_SOURCE_SIDE = 4096
+export const MAX_SOURCE_PIXELS = 8_000_000
+/**
  * Decoding happens at full size before the image is scaled down, so a small, highly compressed file of huge pixel
  * dimensions can take gigabytes. 64 megapixels (about 256 MB decoded) are enough for the photos of current phones.
  */
@@ -151,32 +157,46 @@ export function imageHeaderSize(bytes: Uint8Array): { width: number; height: num
   return null
 }
 
-/** Decodes an image after checking its size from the header, at most MAX_TEXTURE_SIZE per side */
+/** The browser's own message is in its language and says little */
+const damagedImage = () => new UserError(t('This image could not be opened. It may be damaged, or too large for this device.'))
+
+/** Decodes an image after checking its size from the header, as large as a source may be */
 export async function decodeReference(file: Blob): Promise<{ canvas: HTMLCanvasElement; aspect: number }> {
   const size = imageHeaderSize(new Uint8Array(await file.arrayBuffer()))
   if (!size || !size.width || !size.height) throw new UserError(t('This file is not a readable PNG, JPEG or WebP image.'))
   if (size.width > MAX_SIDE || size.height > MAX_SIDE || size.width * size.height > MAX_MEGAPIXELS * 1_000_000) {
     throw new UserError(t('The image is too large ({width} × {height} pixels). Use an image under {limit} megapixels.', { width: size.width, height: size.height, limit: MAX_MEGAPIXELS }))
   }
-  // The browser's own message is in its language and says little
-  const damaged = () => new UserError(t('This image could not be opened. It may be damaged, or too large for this device.'))
   const bitmap = await createImageBitmap(file).catch((error: unknown) => {
     console.warn(error)
-    throw damaged()
+    throw damagedImage()
   })
   try {
-    if (!bitmap.width || !bitmap.height) throw damaged()
-    const scale = Math.min(1, MAX_TEXTURE_SIZE / Math.max(bitmap.width, bitmap.height))
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
-    const context = canvas.getContext('2d')
-    if (!context) throw damaged()
-    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    if (!bitmap.width || !bitmap.height) throw damagedImage()
+    const canvas = scaledCanvas(bitmap, Math.min(1, MAX_SOURCE_SIDE / Math.max(bitmap.width, bitmap.height), Math.sqrt(MAX_SOURCE_PIXELS / (bitmap.width * bitmap.height))))
+    if (!canvas) throw damagedImage()
     return { canvas, aspect: bitmap.width / bitmap.height }
   } finally {
     bitmap.close()
   }
+}
+
+function scaledCanvas(image: HTMLCanvasElement | ImageBitmap, scale: number): HTMLCanvasElement | null {
+  const canvas = document.createElement('canvas')
+  // Rounded down: rounding up could pass a limit by a few pixels, and the image would shrink again when it is reopened
+  canvas.width = Math.max(1, Math.floor(image.width * scale + 1e-6))
+  canvas.height = Math.max(1, Math.floor(image.height * scale + 1e-6))
+  const context = canvas.getContext('2d')
+  if (!context) return null
+  context.imageSmoothingQuality = 'high'
+  context.drawImage(image, 0, 0, canvas.width, canvas.height)
+  return canvas
+}
+
+/** The whole source as an image to work with: the source itself unless it is too large for a texture */
+export function workingImage(source: HTMLCanvasElement): HTMLCanvasElement | null {
+  const scale = MAX_TEXTURE_SIZE / Math.max(source.width, source.height)
+  return scale < 1 ? scaledCanvas(source, scale) : source
 }
 
 export const referenceKey = (
@@ -193,10 +213,12 @@ export const useReferencePlan = create<ReferenceState>(
       if (file.size > MAX_FILE_MB * 1024 * 1024) throw new UserError(t('The file is too large. Use an image under {size} MB.', { size: MAX_FILE_MB }))
 
       const { canvas, aspect } = await decodeReference(file)
+      const image = workingImage(canvas)
+      if (!image) throw damagedImage()
       await beforeReplace?.()
       const plan: ReferencePlan = {
         id: uid('ref'),
-        image: canvas,
+        image,
         source: canvas,
         toSource: IDENTITY,
         revision: 0,

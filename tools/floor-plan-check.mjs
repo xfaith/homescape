@@ -34,6 +34,9 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   const imageModel = await import('/src/model/floorPlanImage.ts')
   const regions = await import('/src/model/floorPlanRegions.ts')
   const guide = await import('/src/model/floorPlanGuide.ts')
+  const planAreas = await import('/src/model/floorPlanAreas.ts')
+  const planLines = await import('/src/model/floorPlanLines.ts')
+  const geometryModel = await import('/src/model/geometry.ts')
   const projects = await import('/src/model/floorPlanProject.ts')
   const near = (a, b, epsilon = 1e-9) => Math.abs(a - b) <= epsilon
   const checks = []
@@ -134,7 +137,7 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   check(webpPlan.canvas.width === 321 && webpPlan.canvas.height === 123 && tooLarge.includes("too large"), 'WebP images open, and oversized ones are refused before they are decoded')
 
   // Outdoor names in several languages; ASCII word edges would miss accented words
-  const spaces = [['Jardín', 'garden'], ['Bahçe', 'garden'], ['Back balcony', 'patio'], ['Terraza', 'patio'], ['Rasen', 'lawn'], ['Living room', 'indoor'], ['Gardener office', 'indoor']]
+  const spaces = [['Jardín', 'garden'], ['Bahçe', 'garden'], ['Back balcony', 'balcony'], ['Balkon', 'balcony'], ['Tiefgarage', 'indoor'], ['Double garage', 'garage'], ['Гараж', 'garage'], ['Terraza', 'patio'], ['Rasen', 'lawn'], ['Living room', 'indoor'], ['Gardener office', 'indoor']]
   check(spaces.every(([name, type]) => detection.inferredSpaceType(name) === type), 'outdoor spaces are recognized from names in several languages')
 
   // Recalibration keeps corrections and only rescales metres
@@ -221,6 +224,20 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   const pixel = (canvas, x, y) => [...canvas.getContext('2d').getImageData(x, y, 1, 1).data].slice(0, 3).join()
   check(upright.width === 100 && upright.height === 200 && pixel(upright, 90, 10) === '255,0,0' && pixel(upright, 10, 10) === '255,255,255', 'the turned image is drawn in the same orientation as its coordinates')
 
+  // One floor of a sheet keeps its detail: only the image in use is limited, not the upload
+  {
+    const sheet = document.createElement('canvas')
+    sheet.width = 6000; sheet.height = 2000
+    const context = sheet.getContext('2d')
+    context.fillStyle = '#fff'; context.fillRect(0, 0, 6000, 2000)
+    const loaded = await referencePlan.decodeReference(await new Promise(resolve => sheet.toBlob(resolve, 'image/png')))
+    const working = referencePlan.workingImage(loaded.canvas)
+    const again = await referencePlan.decodeReference(await projects.sourceBlob(loaded.canvas))
+    const small = document.createElement('canvas')
+    small.width = 2048; small.height = 100
+    check(loaded.canvas.width === 4096 && Math.max(working.width, working.height) === 2048 && again.canvas.width === loaded.canvas.width && again.canvas.height === loaded.canvas.height && referencePlan.workingImage(small) === small, `large uploads keep more pixels than the image in use, and reopen at the same size (${loaded.canvas.width} × ${loaded.canvas.height}, ${working.width} × ${working.height})`)
+  }
+
   // Room edits survive a new detection
   const box = (id, x, y, w, h, more = {}) => ({ id, x: x / 1000, y: y / 1000, width: w / 1000, height: h / 1000, widthM: w / 100, depthM: h / 100, area: w * h / 10000, confidence: 1, labelX: (x + w / 2) / 1000, labelY: (y + h / 2) / 1000, regionPath: `M${x} ${y}h${w}v${h}h${-w}Z`, ...more })
   const earlier = [box(5, 0, 0, 400, 400, { name: 'Kitchen' }), box(7, 400, 0, 400, 400, { name: 'Terrace', spaceType: 'patio', typeSet: true }), box(8, 0, 400, 400, 400)]
@@ -241,6 +258,18 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   check(gone.lost.join() === 'Closet' && gone.rooms.length === 1 && !gone.rooms[0].name && gone.rooms[0].id === 2, 'a name never jumps to an unrelated region')
   const guessed = regions.carryRoomEdits([box(1, 0, 0, 200, 400, { name: 'Bath' })], [], [box(1, 0, 0, 600, 400)])
   check(guessed.rooms[0].name === 'Bath' && guessed.rooms[0].unclear, 'a carried name is marked when its region changed a lot')
+
+  // Types that come from names, and chosen areas
+  {
+    const typed = regions.carryRoomEdits([box(1, 0, 0, 800, 400, { name: 'Garden', areaId: null })], [], [box(1, 0, 0, 500, 400), box(2, 510, 0, 290, 400)])
+    check(typed.rooms[0].areaId === null && typed.rooms.every(entry => detection.spaceOf(entry) === 'garden'), 'a wall through a garden leaves two gardens, and the chosen area stays with the name')
+    check(detection.mergeDetectedRooms(box(1, 0, 0, 9, 9), box(2, 9, 0, 9, 9, { areaId: 'den' })).areaId === 'den' && detection.mergeDetectedRooms(box(1, 0, 0, 9, 9, { areaId: null }), box(2, 9, 0, 9, 9, { areaId: 'den' })).areaId === null, 'a merged room keeps the area that was chosen')
+    const areas = [['living_room', 'Living Room'], ['kueche', 'Küche'], ['bed_1', 'Bedroom 1'], ['bath', 'Bathroom'], ['attic', 'Attic']].map(([area_id, name]) => ({ area_id, name }))
+    const link = (rooms, taken = [], suggest = true) => [...planAreas.linkAreas(rooms.map(([name, areaId], index) => box(index + 1, 0, 0, 9, 9, { name, areaId })), areas, new Set(taken), suggest)].map(([id, entry]) => `${id}:${entry.areaId}:${entry.suggested}`).sort().join()
+    check(link([['living-room'], ['Kitchen'], ['Bedroom 2'], ['bedroom 1'], [undefined]]) === '1:living_room:true,2:kueche:true,4:bed_1:true', 'rooms are linked to areas by name, a kitchen also in another language, and similar names are not')
+    check(link([['Bathroom'], ['Bathroom'], ['Kitchen 1'], ['Kitchen 2']]) === '' && link([['Attic'], ['Living room']], ['attic', 'living_room']) === '', 'nothing is suggested when several rooms fit, or when the area has a room already')
+    check(link([['Attic', null], ['Loft', 'attic'], ['Den', 'other_home']]) === '2:attic:false' && link([['Attic']], [], false) === '' && link([['Loft', 'attic']], ['attic'], false) === '1:attic:false', 'choices of the user come first, also none, and unknown areas and the demo link nothing')
+  }
 
   // Regions follow the image
   const moved2 = regions.remapRooms([{ ...merged, id: 3 }], quarter, { width: 5, aspect: .5 })[0]
@@ -312,6 +341,8 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
     'three corners': c => { c.plan.cornerDraft.pop() },
     'unknown wall color': c => { c.session.options.wallColor = 'red' },
     'short transform': c => { c.plan.toSource = [1, 0] },
+    'unknown room type': c => { c.session.rooms[0].spaceType = 'attic' },
+    'area that is no text': c => { c.session.rooms[0].areaId = { id: 1 } },
     'unknown tool': c => { c.session.edits[0].tool = 'script' },
     'unknown preset': c => { c.session.preset = '__proto__' },
     'duplicate ids': c => { c.session.rooms.push(c.session.rooms[0]) },
@@ -321,7 +352,7 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   const accepted = []
   for (const [name, change] of Object.entries(bad)) if (await refusal(change) !== 'unreadable') accepted.push(`${name}: ${await refusal(change)}`)
   check(!accepted.length, `damaged or hostile project files are refused ${accepted.join('; ')}`)
-  check(await refusal(c => { c.v = 3 }) === 'newer' && await projects.readProjectFile(new Blob(['{oops'])).catch(error => error.code) === 'unreadable', 'files from a newer version are told apart from broken ones')
+  check(await refusal(c => { c.v = 4 }) === 'newer' && await projects.readProjectFile(new Blob(['{oops'])).catch(error => error.code) === 'unreadable', 'files from a newer version are told apart from broken ones')
 
   const older = structuredClone(raw)
   older.v = 1
@@ -330,7 +361,7 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   delete older.session.autoType
   const migrated = await projects.readProjectFile(new Blob([JSON.stringify(older)]))
   const oldView = projection.project(migrated.plan.toSource, { x: 1, y: .5 })
-  check(migrated.plan.toSource.length === 9 && close(oldView, { x: .75, y: .5 }) && migrated.session.autoType === false && migrated.session.rooms[0].name === 'Suite' && projects.projectData(migrated.plan, migrated.session).v === 2, 'a project saved by the previous version opens with the same crop and plan type')
+  check(migrated.plan.toSource.length === 9 && close(oldView, { x: .75, y: .5 }) && migrated.session.autoType === false && migrated.session.rooms[0].name === 'Suite' && projects.projectData(migrated.plan, migrated.session).v === 3, 'a project saved by the previous version opens with the same crop and plan type')
 
   // Photos taken at an angle
   const quad = [{ x: .2, y: .1 }, { x: .85, y: .2 }, { x: .95, y: .9 }, { x: .05, y: .8 }]
@@ -679,6 +710,78 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   const slidingImport = importer.buildFloorPlanImport({ width: 10, aspect: 1, x: 0, z: 0, rotation: 0 }, oneRoom, doorMask, { doors: true, windows: false })
   const sliding = slidingImport.items.find(item => item.kind === 'door')
   check(sliding?.variant === 'sliding' && Math.abs((sliding.len ?? 0) - 2) < .11, 'wide exterior door candidates become sliding glass doors')
+
+  // Generated walls are where the detection has them, not on the 10 cm grid
+  {
+    const pixels = 1000, metres = 10
+    // Inner faces of two rooms in centimetres, with a 24 cm wall between them
+    const faces = [[103, 107, 331, 483], [458, 107, 399, 483]]
+    const wallMask = new ImageData(pixels, pixels)
+    for (let y = 80; y < 620; y++) for (let x = 80; x < 880; x++) if (!faces.some(([fx, fy, w, h]) => x >= fx && x < fx + w && y >= fy && y < fy + h)) wallMask.data.set([239, 68, 68, 210], (y * pixels + x) * 4)
+    const build = (rooms, mask = wallMask, width = metres, rotation = 0) => importer.buildFloorPlanImport({ width, aspect: 1, x: 0, z: 0, rotation }, rooms, mask, { doors: false, windows: false, cleanGeometry: true })
+    const rooms = faces.map(([x, y, w, h], index) => box(index + 1, x, y, w, h))
+    const made = build(rooms).rooms
+    const edges = room => [room.x + 5, room.z + 5, room.x + room.w + 5, room.z + room.d + 5].map(value => Math.round(value * 1000))
+    // Outer walls lie half a wall outside the inner face, the shared one in the middle
+    check(edges(made[0]).join() === '980,1020,4460,5950' && edges(made[1]).join() === '4460,1020,8620,5950', `rooms are generated at their exact size (${edges(made[0])}; ${edges(made[1])})`)
+    const turned = build(rooms, wallMask, metres, 90).rooms
+    check(Math.abs(turned[0].w - made[0].d) < .0011 && Math.abs(turned[0].d - made[0].w) < .0011 && Math.abs(Math.abs(geometryModel.rectsOf(turned[0])[0].x - turned[1].x)) < .0011, 'a turned reference gives the same sizes')
+    const patio = build(faces.map(([x, y, w, h], index) => box(index + 1, x, y, w, h, index ? {} : { spaceType: 'garden' }))).rooms
+    check(edges(patio[0])[0] === 1030 && edges(patio[0])[2] === 4460, `an outdoor space ends where it was drawn (${edges(patio[0])})`)
+
+    // Two walls 14 cm apart on one grid line, with a hall between them: each gets its own place
+    const apart = [[100, 100, 300, 300], [410, 100, 390, 300], [100, 410, 700, 100], [100, 520, 314, 300], [424, 520, 376, 300]]
+    const apartMask = new ImageData(pixels, pixels)
+    for (let y = 80; y < 840; y++) for (let x = 80; x < 820; x++) if (!apart.some(([fx, fy, w, h]) => x >= fx && x < fx + w && y >= fy && y < fy + h)) apartMask.data.set([239, 68, 68, 210], (y * pixels + x) * 4)
+    const plan = build(apart.map(([x, y, w, h], index) => box(index + 1, x, y, w, h)), apartMask).rooms
+    const right = index => Math.round((plan[index].x + plan[index].w + 5) * 1000)
+    check(right(0) === 4050 && right(3) === 4190 && plan.every(room => !room.parts), `walls apart from each other get their own lines without steps (${right(0)}, ${right(3)})`)
+
+    // Random partitions, also with noise: nothing overlaps, no room is lost, lines stay apart
+    let seed = 7
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    let wrong = 0
+    for (let round = 0; round < 60; round++) {
+      const nx = 12 + Math.floor(random() * 20), nz = 12 + Math.floor(random() * 20), cells = new Int32Array(nx * nz)
+      for (let index = 0; index < 8; index++) {
+        const x = Math.floor(random() * (nx - 4)), z = Math.floor(random() * (nz - 4)), w = 2 + Math.floor(random() * 10), d = 2 + Math.floor(random() * 10)
+        for (let row = z; row < Math.min(nz, z + d); row++) for (let column = x; column < Math.min(nx, x + w); column++) cells[row * nx + column] = index + 1
+      }
+      const size = 300, shake = () => Math.round((random() - .5) * 40)
+      // Detected regions that only roughly follow the cells
+      const found = Array.from({ length: 8 }, () => [])
+      for (let row = 0; row < nz; row++) for (let column = 0; column < nx; column++) {
+        const room = cells[row * nx + column]
+        if (room) found[room - 1].push([Math.max(0, column / nx * 1000 + shake()), Math.max(0, row / nz * 1000 + shake()), 1000 / nx, 1000 / nz])
+      }
+      const result = planLines.exactPartition({ cells, nx, nz, xs: Float64Array.from({ length: nx + 1 }, (_, i) => i / 10), zs: Float64Array.from({ length: nz + 1 }, (_, i) => i / 10) }, { regions: found, open: Array(8).fill(false), width: size, height: size, barrier: index => index % 3 === 0 })
+      const ascending = list => list.every((value, index) => !index || value > list[index - 1] - 1e-9)
+      const walls = (across, count, other, at) => Array.from(across).filter((_, line) => Array.from({ length: other }, (_, q) => q).some(q => (line ? at(line - 1, q) : 0) !== (line < count ? at(line, q) : 0)))
+      const wallXs = walls(result.xs, result.nx, result.nz, (x, z) => result.cells[z * result.nx + x]), wallZs = walls(result.zs, result.nz, result.nx, (z, x) => result.cells[z * result.nx + x])
+      const same = [...new Set(cells)].sort().join() === [...new Set(result.cells)].sort().join()
+      const spaced = [wallXs, wallZs].every(list => list.every((value, index) => !index || value - list[index - 1] > .0799))
+      // Going through the rows and columns, the order of rooms is the one of the grid
+      if (!same || !ascending(Array.from(result.xs)) || !ascending(Array.from(result.zs)) || !spaced || result.cells.length !== result.nx * result.nz) wrong++
+    }
+    check(wrong === 0, `moved lines keep every room, their order and their distance on random plans (${wrong} of 60 wrong)`)
+
+    const wide = performance.now()
+    build(rooms, wallMask, 100)
+    check(performance.now() - wide < 3000, `the largest allowed width stays fast (${Math.round(performance.now() - wide)} ms)`)
+
+    // A window drawn inside the room is furniture; in or behind the wall it is a window
+    const windowAt = top => {
+      const mask = new ImageData(new Uint8ClampedArray(wallMask.data), pixels, pixels)
+      for (let y = top; y < top + 14; y++) for (let x = 200; x < 320; x++) mask.data.set([59, 130, 246, 210], (y * pixels + x) * 4)
+      return importer.buildFloorPlanImport({ width: metres, aspect: 1, x: 0, z: 0, rotation: 0 }, rooms, mask, { doors: false, windows: true }).items.length
+    }
+    check(windowAt(88) === 1 && windowAt(122) === 0, 'a window shape inside a room is not put into the wall')
+
+    const looks = [['Bathroom'], ['Garage'], ['Balcony'], ['Kitchen'], ['Bedroom'], ['Garden room', { spaceType: 'indoor' }], ['Patio'], ['Den']]
+      .map(([name, more], index) => ({ name, ...more, look: build([{ ...rooms[0], id: index, name, ...more }]).rooms[0] }))
+      .map(({ name, look }) => `${name} ${look.type ?? 'room'} ${look.floor}`)
+    check(looks.join('; ') === 'Bathroom room tile; Garage garage concrete; Balcony balcony deck; Kitchen room tile; Bedroom room carpet; Garden room room wood; Patio garden paving; Den room wood', `generated rooms get their type and floor from what they are (${looks.join('; ')})`)
+  }
 
   // Many doors along one hall: the swing search stays local and finishes quickly
   const hall = [{ id: 'hall', name: 'Hall', x: 0, z: 0, w: 40, d: 2, floor: 'wood' }, ...Array.from({ length: 16 }, (_, i) => ({ id: `r${i}`, name: `R${i}`, x: i * 2.5, z: 2, w: 2.5, d: 3, floor: 'wood' }))]
@@ -1814,7 +1917,7 @@ report(newer && untouched.rev === 'newer-version' && untouched.v === 99, 'a draf
 await tabE.locator('[data-draft-keep]').click()
 await draftState(tabE, 'saved')
 const replaced = await records(tabE)
-report(replaced.find(record => record.key === draftKey).v === 2 && replaced.some(record => record.key.startsWith('kept:') && record.v === 99), 'replacing it is a choice, and it stays as a copy')
+report(replaced.find(record => record.key === draftKey).v === 3 && replaced.some(record => record.key.startsWith('kept:') && record.v === 99), 'replacing it is a choice, and it stays as a copy')
 await tabE.close()
 const tabF = await context.newPage()
 await tabF.addInitScript(() => { indexedDB.open = () => { throw new Error('storage is off') } })
@@ -1915,6 +2018,69 @@ for (const granted of [false, true]) {
   const warns = noteShown && /may delete drafts/.test(await note.textContent())
   report(early === 0 && await tab.evaluate(() => window.persistCalls) === 1 && noteShown && warns === !granted, granted ? 'with persistent storage the note has no warning' : 'persistent storage is asked for after an upload, and without it the note warns')
   await storageContext.close()
+}
+
+// Home Assistant areas (a fake live source with areas, never a real home): suggested, changed and generated
+{
+  const areaContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-GB' })
+  const tab = await areaContext.newPage()
+  await tab.goto(BASE)
+  await tab.waitForSelector('body[data-ready="1"]')
+  await tab.evaluate(async () => {
+    await window.__homescape.fakeLive([['bath', 'Bathroom'], ['car', 'Garage'], ['den', 'Den']].map(([area_id, name]) => ({ area_id, name })))
+    window.__homescape.setMode('edit')
+    window.__homescape.getState().layout.addLevel({})
+  })
+  const plan = Buffer.from(await tab.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 900; canvas.height = 600
+    const context = canvas.getContext('2d')
+    context.fillStyle = '#fff'; context.fillRect(0, 0, 900, 600)
+    context.fillStyle = '#000'
+    for (const wall of [[50, 50, 800, 15], [50, 535, 800, 15], [50, 50, 15, 500], [835, 50, 15, 500], [400, 50, 15, 500]]) context.fillRect(...wall)
+    return canvas.toDataURL('image/png').split(',')[1]
+  }), 'base64')
+  await tab.getByLabel('Upload reference image').setInputFiles({ name: 'areas.png', mimeType: 'image/png', buffer: plan })
+  await tab.locator('[data-image-next]').click()
+  await tab.locator('#reference-width').fill('9 m')
+  await tab.locator('#reference-width').press('Enter')
+  await tab.locator('[data-continue-detect]').click()
+  await tab.locator('[data-plan-type="simple"]').click()
+  await tab.locator('[data-detect]').click()
+  await tab.waitForFunction(() => Object.values(window.__homescape.floorPlan().sessions)[0]?.rooms?.length === 2)
+  await tab.locator('[data-reference-plan] [data-guide-step="review"]').click()
+  const panel = tab.locator('[data-step-panel="review"]')
+  const areaOf = panel.locator('[data-room-area]')
+  const nameRoom = async (index, name) => {
+    const row = panel.locator('[data-room-row]').nth(index)
+    // A click on the selected room would deselect it
+    if (await row.getAttribute('aria-pressed') !== 'true') await row.click()
+    await panel.getByLabel('Room name').fill(name)
+    await panel.getByLabel('Room name').press('Enter')
+    await tab.waitForTimeout(150)
+  }
+  await nameRoom(0, 'Garage')
+  const garage = [await areaOf.getAttribute('data-room-area'), await areaOf.inputValue(), await panel.getByLabel('Type', { exact: true }).inputValue()].join()
+  await nameRoom(0, 'Workshop')
+  const renamed = [await areaOf.getAttribute('data-room-area'), await panel.getByLabel('Type', { exact: true }).inputValue()].join()
+  report(garage === 'suggested,car,garage' && renamed === 'none,indoor', `type and area follow the room name until they are chosen (${garage}; ${renamed})`)
+  await nameRoom(0, 'Garage')
+  await nameRoom(1, 'Bathroom')
+  await areaOf.selectOption('den')
+  const chosen = [await areaOf.getAttribute('data-room-area'), await areaOf.inputValue()].join()
+  const taken = await areaOf.locator('option[value="car"]').textContent()
+  const listed = (await panel.locator('[data-room-link]').allTextContents()).join()
+  report(chosen === 'chosen,den' && taken === 'Garage (linked to Garage)' && listed === 'Area: Garage,Area: Den', `an area can be changed, and areas in use say by which room (${chosen}; ${taken}; ${listed})`)
+  await tab.screenshot({ path: 'shots/floor-plan-areas.png' })
+  await tab.getByRole('button', { name: 'Preview 3D floor plan' }).first().click()
+  await tab.getByRole('button', { name: 'Generate 3D floor plan' }).click()
+  await tab.waitForTimeout(300)
+  const made = await tab.evaluate(() => {
+    const state = window.__homescape.getState().layout
+    return state.layout.levels.find(level => level.id === state.levelId).rooms.map(room => [room.name, room.type ?? 'room', room.floor, room.areaId].join(' ')).join('; ')
+  })
+  report(made === 'Garage garage concrete car; Bathroom room tile den', `generated rooms are linked to their areas (${made})`)
+  await areaContext.close()
 }
 
 // Units everywhere: the same room in metres and in feet

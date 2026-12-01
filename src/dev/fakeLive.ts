@@ -1,5 +1,5 @@
 import { useHa } from '@/ha/store'
-import type { Entities, HaSource } from '@/ha/types'
+import type { Entities, HaArea, HaSource } from '@/ha/types'
 
 /*
  * Test hook (window.__homescape.fakeLive): a source that imitates a live HA connection. It connects to no real home; it
@@ -29,7 +29,7 @@ export const fakeUserData = {
   },
 }
 
-export async function fakeLive() {
+export async function fakeLive(areas: HaArea[] = []) {
   fakeCalls.length = 0
   const entities: Entities = { 'light.real_lamp': { entity_id: 'light.real_lamp', state: 'off', attributes: { friendly_name: 'Real lamp' } } }
   const source: HaSource = {
@@ -43,7 +43,7 @@ export async function fakeLive() {
       fakeCalls.push({ domain, service, data })
     },
     async registry() {
-      return { areas: [], entityArea: {}, skip: [] }
+      return { areas, entityArea: {}, skip: [] }
     },
     async lengthUnit() {
       return 'km'
