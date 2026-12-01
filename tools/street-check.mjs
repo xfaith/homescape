@@ -16,7 +16,11 @@ let failures = 0
 const b = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] })
 const p = await b.newPage({ viewport: { width: 1600, height: 900 }, locale: 'en-US' })
 const errors = []
-p.on('pageerror', (e) => errors.push(e.message))
+p.on('pageerror', (e) => {
+  errors.push(e.message)
+  // Street life is random: the stack shows where an error came from that may not come back
+  console.log(e.stack)
+})
 await p.goto(BASE)
 await p.waitForSelector('body[data-ready="1"]')
 await p.waitForTimeout(1200)

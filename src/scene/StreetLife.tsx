@@ -380,7 +380,9 @@ function Street({ level, net, night, rain, kinds }: { level: Level; net: StreetN
     const free = net.play.filter((it) => used(it) < PLAY_CAP[it.kind as PlayKind])
     if (!free.length) return false
     const other = free.filter((it) => it.id !== a.spot?.id)
-    const it = (other.length && rnd() < 0.75 ? other : free)[Math.floor(rnd() * (other.length && rnd() < 0.75 ? other : free).length)]
+    // Chosen once: with a second draw for the length the index could lie past the end of the shorter list
+    const from = other.length && rnd() < 0.75 ? other : free
+    const it = from[Math.floor(rnd() * from.length)]
     a.spot = it
     const b = a.b
     const kind = it.kind as PlayKind
