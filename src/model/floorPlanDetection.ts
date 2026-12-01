@@ -1,7 +1,7 @@
 import { absorbLeftovers, closeLeaks, dropDoorsAlongWalls, interiorWindowsToDoors, trimOpenings, type DetectedPixels } from './floorPlanCleanup'
 import { closeDoors } from './floorPlanDoors'
 import { fillOutlinedWalls } from './floorPlanOutlines'
-import { analyzeBackground, darkOnLight } from './floorPlanPolarity'
+import { analyzeBackground, darkWalls } from './floorPlanPolarity'
 import { paintStrokes, STROKE_KIND } from './floorPlanStrokes'
 import { hexToRgb, matchWallColor } from './floorPlanWallColor'
 import type { ReferencePlan } from './referencePlan'
@@ -364,7 +364,7 @@ export function detectPixels(
   // Light walls on a dark background become dark walls on white, so every threshold below means the same
   const background = analyzeBackground(original)
   const picked = options.wallHex ? matchWallColor(original, hexToRgb(options.wallHex), background.color, options.threshold, options.hatchRadius > 0) : null
-  const pixels = options.wallColor !== 'dark' && (options.wallColor === 'light' || background.dark) ? darkOnLight(original, background) : original
+  const pixels = darkWalls(original, options.wallColor, background)
   const total = width * height
 
   const dark = new Uint8Array(total)

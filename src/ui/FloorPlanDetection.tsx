@@ -6,8 +6,9 @@ import type { HaArea } from '@/ha/types'
 import { streetFloors } from '@/model/apartment'
 import { linkAreas } from '@/model/floorPlanAreas'
 import { rankDetections } from '@/model/floorPlanAuto'
-import { DETECTION_PRESETS, finishDetection, mergeDetectedRooms, type BoundaryEdit, type DetectedRoom, type DetectionOptions, type DetectionPreset, type DetectionResult } from '@/model/floorPlanDetection'
+import { DETECTION_PRESETS, finishDetection, mergeDetectedRooms, readDetectionInput, type BoundaryEdit, type DetectedRoom, type DetectionOptions, type DetectionPreset, type DetectionResult } from '@/model/floorPlanDetection'
 import { detectRooms, isAbort } from '@/model/floorPlanDetector'
+import { doorSymbolReader } from '@/model/floorPlanDoors'
 import type { Point2 } from '@/model/floorPlanCoordinates'
 import { createFloorPlanEditorSession, useFloorPlanEditor, type FloorPlanEditorSession } from '@/model/floorPlanEditor'
 import { closingEdit, explainArea, type AreaAnswer, type PlanGap } from '@/model/floorPlanGaps'
@@ -339,7 +340,10 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
     try {
       const mask = await readOpeningMask(wallMask)
       if (revision !== importRevision.current) return
-      setPreview(buildFloorPlanImport(plan, rooms, mask, { doors: includeDoors, windows: includeWindows, narrowOpenings, adaptiveDoorWidths, cleanGeometry, strictOpenings, aboveStreet }))
+      const input = readDetectionInput(plan)
+      const { wallColor } = current().activeOptions ?? current().options
+      const symbols = input && includeDoors ? doorSymbolReader(input, wallColor) : undefined
+      setPreview(buildFloorPlanImport(plan, rooms, mask, { doors: includeDoors, windows: includeWindows, narrowOpenings, adaptiveDoorWidths, cleanGeometry, strictOpenings, aboveStreet, symbols }))
       setSelectedItemId(null)
       setPreviewOpen(true)
       openStep(sessionKey, 'review')

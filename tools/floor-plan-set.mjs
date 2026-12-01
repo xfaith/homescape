@@ -276,14 +276,20 @@ export function drawRandomPlan(seed) {
   }
 
   const doors = [], windows = []
+  /** By door: its hinge and where it opens to (image directions); null when no arc shows it */
+  const swings = []
   const addDoor = (wall, width) => {
     const at = place(wall, width)
     if (at === null) return false
     const [x, y, w, h] = clear(wall, at, width, floorAt(wall.b || wall.a))
     doors.push(centerOf(wall, at))
-    if (doorStyle === 'gap') return true
+    if (doorStyle === 'gap') {
+      swings.push(null)
+      return true
+    }
     // Hinged at one end of the gap, opening to one side
     const long = width * px, side = wall.a && wall.b ? pick([-1, 1]) : wall.a ? -1 : 1, end = pick([-1, 1])
+    swings.push(doorStyle === 'leaf' ? null : { hinge: wall.along ? [-end, 0] : [0, end], opens: wall.along ? [0, side] : [side, 0] })
     g.strokeStyle = thin
     g.save()
     if (wall.along) g.translate(x + w / 2, side < 0 ? y : y + h)
@@ -430,12 +436,13 @@ export function drawRandomPlan(seed) {
     g.imageSmoothingQuality = 'high'
     g.drawImage(canvas, 0, 0, result.width, result.height)
   }
-  return { canvas: result, widthM, look: look.name, details: `${doorStyle}, ${windowStyle}, ${Math.round(result.width / widthM)} px/m`, rooms, labels: labelsOut, size, doors, windows, either: [], wall: look.wall }
+  return { canvas: result, widthM, look: look.name, details: `${doorStyle}, ${windowStyle}, ${Math.round(result.width / widthM)} px/m`, rooms, labels: labelsOut, size, doors, swings, windows, either: [], wall: look.wall }
 }
 
 /**
  * Compares a result with the answers: rooms by their area (found when they share at least 75% of it, each result once),
- * doors and windows by their center (at most 0.6 m away). `wrong` openings are none, or of the other kind. Runs in the page.
+ * doors and windows by their center (at most 0.6 m away). `wrong` openings are none, or of the other kind. Found hinged
+ * doors with a drawn arc are also compared by their hinge and the side they open to. Runs in the page.
  */
 export function scorePlan(truth, regions, items, widthM, aspect) {
   const { labels, size } = truth
@@ -472,15 +479,25 @@ export function scorePlan(truth, regions, items, widthM, aspect) {
   const compare = (kind, answers, others) => {
     const open = [...answers]
     let right = 0, wrong = 0
+    const swing = { of: 0, hinge: 0, side: 0, both: 0 }
     for (const item of items.filter(entry => entry.kind === kind)) {
       const distance = ([x, y]) => Math.hypot((x - item.x) * widthM, (y - item.y) * depthM)
       const index = open.reduce((best, answer, i) => (distance(answer) < 0.6 && (best < 0 || distance(answer) < distance(open[best])) ? i : best), -1)
       if (index >= 0) {
+        const drawn = kind === 'door' ? truth.swings?.[answers.indexOf(open[index])] : null
+        if (drawn && item.toHinge) {
+          const same = (one, other) => one[0] * other[0] + one[1] * other[1] > 0.5
+          const hinge = same(drawn.hinge, item.toHinge), side = same(drawn.opens, item.toOpen)
+          swing.of++
+          if (hinge) swing.hinge++
+          if (side) swing.side++
+          if (hinge && side) swing.both++
+        }
         open.splice(index, 1)
         right++
       } else if (!others.some(answer => distance(answer) < 0.6)) wrong++
     }
-    return { right, wrong, of: answers.length }
+    return { right, wrong, of: answers.length, ...(kind === 'door' ? { swing } : {}) }
   }
   return {
     rooms: { right: found, of: truth.rooms, extra: regions.length - usedRegions.size, overlap: overlap / truth.rooms },

@@ -108,6 +108,17 @@ Only then is the gap closed, and the pieces at its ends are joined to the walls,
 
 A region that is too small for a room but has such a door is a closet (`PixelDetection.closets`). It does not count as noise when results are ranked.
 
+### Hinge and swing
+
+When rooms are generated, `doorSymbolReader` reads from the image where the hinge of each door is and to which side it opens. `FloorPlanDetection.tsx` passes it to `buildFloorPlanImport` (`symbols`). It only needs the image and the doors of the mask, so nothing is stored: it also works for older drafts, and for doors that were painted over a drawn symbol.
+
+- Two symbols are known: a leaf drawn fully open with its quarter circle, and a leaf drawn half open (30 to 60 degrees) with the short arc from its tip to the other end of the gap. The half open one is looked for first. In small images its leaf looks like a quarter circle around the wrong end, so it would be read the wrong way around. Nearly all of it must be drawn (`AJAR`), because furniture and 3D renders have slanted lines too.
+- All four directions are compared. A direction counts only when it is clearly better than the others (`CLEAR`). Two leaves show only the side.
+- Without a clear symbol, or when the image has another size than the mask, the rules of Door placement decide. A wrong direction is worse than none, so do not loosen these limits to read more doors.
+- The drawn side is only tried first. A door that does not fit like that opens the other way.
+
+The bench compares hinge and side with the drawn plans (`directions`); `--rules` shows how the rules alone do. Its plans have no half open doors. Those are in the checks and on one real plan.
+
 ## Walls drawn as two lines
 
 Many CAD plans draw walls as two thin lines without a filling. The plan type `outlined` (`outlinedWalls`) fills the space between them first (`floorPlanOutlines.ts > fillOutlinedWalls`), so everything after that works as usual. Filled walls and columns in the same plan are kept. Other thin lines are dropped there, so furniture and texts cannot look like walls, but windows and door symbols are still found by their lines.
@@ -245,6 +256,8 @@ A window candidate more than 10 cm inside its room is furniture along the wall a
 A standard 1 m indoor door requires at least 1.3 m of shared wall, including corner clearance. Automatic standard-door placement uses this minimum. The readiness report warns about shorter shared segments so the user can choose an adaptive narrow door or a doorless wall opening without silently distorting room geometry.
 
 ## Door placement
+
+The hinge and the side come from the drawn symbol where there is a clear one (see Hinge and swing). Otherwise the hinge is at the end of the door that is closer to the end of its wall, and opening into its own room is tried first.
 
 Automatic hinged-door placement evaluates the detected doors as a group. At tight junctions it searches the available in/out swing combinations and may revise an earlier door's direction so a later door can fit. Only hinged doors within 3 m of the new door take part (doors further away cannot share a swing area) and the search has a fixed budget, so large plans cannot trigger an exponential search.
 

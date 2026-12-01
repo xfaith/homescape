@@ -1,10 +1,15 @@
 import type { DetectedPixels } from './floorPlanCleanup'
+import type { DetectionInput } from './floorPlanDetection'
+import { brightness, darkWalls } from './floorPlanPolarity'
 
 /*
  * Doors by their symbol: the open leaf and the quarter circle it swings along. The width of a gap alone does not tell a
  * door from an open passage, so the scanner only closes narrow gaps between long walls. A symbol that fits a gap is strong
  * evidence: such a gap is closed although it is wider, or although the wall next to it is only a short piece beside a
- * corner. Such a piece is joined to the wall network, also next to a door the scanner found. Nothing is closed without a symbol, so furniture near a wall cannot split a room. Pure pixel work for the worker.
+ * corner. Such a piece is joined to the wall network, also next to a door the scanner found. Nothing is closed without a symbol, so furniture near a wall cannot split a room.
+ *
+ * The symbol also shows where the hinge is and to which side the door opens. That is read from the image when rooms are
+ * generated (`doorSymbolReader`), so it needs nothing from the detection and works for painted doors too. Pure pixel work.
  */
 
 /** Width of a gap (m), for one leaf and for two leaves that meet in the middle */
@@ -33,6 +38,13 @@ const RADIUS = 0.14
 const FROM = 14
 const TO = 76
 const STEP = 2.5
+
+/** How far the hinge may be from the end of a found door (m): its ends are thickened or painted by hand */
+const HINGE_REACH = 0.1
+/** A leaf that is drawn half open: its angle to the wall in degrees, and the shares of it and of its short arc that are drawn */
+const AJAR = { from: 30, to: 60, step: 3, leaf: 0.9, arc: 0.85 }
+/** A direction counts when it matches better than any other by this much (a full match is 2) */
+const CLEAR = 0.2
 
 export interface DoorImage {
   /** Brightness of every pixel, dark walls on a light background (0 to 255) */
@@ -113,6 +125,119 @@ function findGaps({ width, height, metersPerPixel, structural, windows, repairs,
   return gaps
 }
 
+interface Swing {
+  across: boolean
+  /** Lines of pixels over the depth of the wall */
+  first: number
+  last: number
+  /** Place of the hinge along the wall, and where the gap is from there */
+  hinge: number
+  direction: 1 | -1
+  /** Where the door opens to: a higher (1) or lower (-1) line */
+  side: 1 | -1
+  /** About the length of the leaf, and how much the radius may differ (pixels) */
+  size: number
+  tolerance: number
+}
+
+/**
+ * Matches the symbol of a door: 0 for none, else the drawn shares of the arc and the leaf together (at most 2).
+ * `thick` is how far the leaf may be from the hinge; `any` stops at the first match.
+ */
+function symbolMatcher(ink: Uint8Array, width: number, height: number, thick: number, slack: number) {
+  const angles: [cos: number, sin: number][] = []
+  for (let degrees = FROM; degrees <= TO; degrees += STEP) angles.push([Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180)])
+
+  return ({ across, first, last, hinge, direction, side, size, tolerance }: Swing, any: boolean): number => {
+    const inkAt = (along: number, line: number) => {
+      const p = Math.round(along), q = Math.round(line)
+      const x = across ? q : p, y = across ? p : q
+      return x >= 0 && y >= 0 && x < width && y < height && ink[y * width + x] === 1
+    }
+    /** Share of a quarter circle around the hinge that is drawn, also on the pixels next to it */
+    const arc = (line: number, reach: number) => {
+      let hits = 0
+      for (const [cos, sin] of angles) {
+        const hit = (r: number) => inkAt(hinge + direction * cos * r, line + side * sin * r)
+        if (hit(reach) || hit(reach - 1) || hit(reach + 1)) hits++
+      }
+      return hits / angles.length
+    }
+    const leaf = (line: number, reach: number) => {
+      let best = 0
+      const start = Math.ceil(reach * 0.3), end = Math.floor(reach * 0.9)
+      for (let offset = -thick; offset <= thick; offset++) {
+        let hits = 0
+        for (let r = start; r <= end; r++) if (inkAt(hinge + offset, line + side * r)) hits++
+        best = Math.max(best, hits / (end - start + 1))
+      }
+      return best
+    }
+    const face = side < 0 ? first : last, back = side < 0 ? last : first
+    const gapTo = Math.max(3, Math.round(size * 0.1))
+    let best = 0
+    // The hinge is drawn anywhere between the two faces of the wall
+    for (let line = face + side * slack; side * (line - back) >= 0; line -= side) {
+      for (let reach = size - tolerance; reach <= size + tolerance; reach++) {
+        const drawn = arc(line, reach)
+        if (drawn < ARC) continue
+        if (drawn - Math.max(arc(line, reach - gapTo), arc(line, reach + gapTo)) < CONTRAST) continue
+        const open = leaf(line, reach)
+        if (open < LEAF) continue
+        best = Math.max(best, drawn + open)
+        if (any) return best
+      }
+    }
+    return best
+  }
+}
+
+/**
+ * Matches a door that is drawn half open: a straight leaf at an angle, and the short arc from its tip to the other end of
+ * the gap. In small images the leaf looks like a quarter circle around that other end, and the short arc like its leaf,
+ * so this symbol comes first. A door that is drawn fully open has nothing where the short arc would be.
+ */
+function ajarMatcher(ink: Uint8Array, width: number, height: number, slack: number) {
+  return ({ across, first, last, hinge, direction, side, size, tolerance }: Swing): number => {
+    const inkAt = (along: number, line: number) => {
+      const p = Math.round(along), q = Math.round(line)
+      const x = across ? q : p, y = across ? p : q
+      return x >= 0 && y >= 0 && x < width && y < height && ink[y * width + x] === 1
+    }
+    const apart = Math.max(3, Math.round(size * 0.15))
+    const face = side < 0 ? first : last, back = side < 0 ? last : first
+    let best = 0
+    for (let line = face + side * slack; side * (line - back) >= 0; line -= side) {
+      for (let degrees = AJAR.from; degrees <= AJAR.to; degrees += AJAR.step) {
+        const angle = (degrees * Math.PI) / 180, cos = Math.cos(angle), sin = Math.sin(angle)
+        /** Share of a line beside the leaf that is drawn */
+        const drawn = (offset: number) => {
+          const start = Math.ceil(size * 0.25), end = Math.floor(size * 0.85)
+          let hits = 0
+          for (let r = start; r <= end; r++) if (inkAt(hinge + direction * (cos * r - sin * offset), line + side * (sin * r + cos * offset))) hits++
+          return hits / (end - start + 1)
+        }
+        const leaf = drawn(0)
+        if (leaf < AJAR.leaf || leaf - Math.max(drawn(-apart), drawn(apart)) < CONTRAST) continue
+        for (let reach = size - tolerance; reach <= size + tolerance; reach++) {
+          let hits = 0, count = 0
+          // The ends of the arc touch the wall and the leaf
+          for (let at = 8; at <= degrees - 8; at += STEP) {
+            const x = Math.cos((at * Math.PI) / 180), y = Math.sin((at * Math.PI) / 180)
+            count++
+            if ([reach, reach - 1, reach + 1].some(r => inkAt(hinge + direction * x * r, line + side * y * r))) hits++
+          }
+          if (hits / count >= AJAR.arc) best = Math.max(best, leaf + hits / count)
+        }
+      }
+    }
+    return best
+  }
+}
+
+const inkRadius = (metersPerPixel: number) => Math.max(4, Math.round(SURROUNDINGS / metersPerPixel))
+const slackOf = (metersPerPixel: number) => Math.max(1, Math.round(0.02 / metersPerPixel))
+
 const middle = (values: number[]) => values.sort((a, b) => a - b)[values.length >> 1]
 
 /**
@@ -124,54 +249,16 @@ export function closeDoors(pixels: DetectedPixels, { gray, body }: DoorImage): U
   const proven = new Uint8Array(width * height)
   const gaps = findGaps(pixels, body)
   if (!gaps.length) return proven
-  const ink = findInk(gray, width, height, Math.max(4, Math.round(SURROUNDINGS / metersPerPixel)))
-  const slack = Math.max(1, Math.round(0.02 / metersPerPixel))
-  const angles: [cos: number, sin: number][] = []
-  for (let degrees = FROM; degrees <= TO; degrees += STEP) angles.push([Math.cos((degrees * Math.PI) / 180), Math.sin((degrees * Math.PI) / 180)])
+  const ink = findInk(gray, width, height, inkRadius(metersPerPixel))
+  const slack = slackOf(metersPerPixel)
+  const match = symbolMatcher(ink, width, height, slack + radius, slack)
 
   for (const { lines, across } of gaps) {
     const from = middle(lines.map(line => line[1])), to = middle(lines.map(line => line[2]))
     const first = lines[0][0], last = lines[lines.length - 1][0]
-    const inkAt = (along: number, line: number) => {
-      const p = Math.round(along), q = Math.round(line)
-      const x = across ? q : p, y = across ? p : q
-      return x >= 0 && y >= 0 && x < width && y < height && ink[y * width + x] === 1
-    }
     /** Whether a leaf with about this length hangs at one end of the gap and opens to one side */
-    const swings = (hinge: number, direction: 1 | -1, side: 1 | -1, size: number) => {
-      /** Share of a quarter circle around the hinge that is drawn; `near` also accepts the pixels next to it */
-      const arc = (line: number, reach: number, near: boolean) => {
-        let hits = 0
-        for (const [cos, sin] of angles) {
-          const hit = (r: number) => inkAt(hinge + direction * cos * r, line + side * sin * r)
-          if (hit(reach) || (near && (hit(reach - 1) || hit(reach + 1)))) hits++
-        }
-        return hits / angles.length
-      }
-      const leaf = (line: number, reach: number) => {
-        let best = 0
-        const start = Math.ceil(reach * 0.3), end = Math.floor(reach * 0.9)
-        for (let offset = -slack - radius; offset <= slack + radius; offset++) {
-          let hits = 0
-          for (let r = start; r <= end; r++) if (inkAt(hinge + offset, line + side * r)) hits++
-          best = Math.max(best, hits / (end - start + 1))
-        }
-        return best
-      }
-      const face = side < 0 ? first : last, back = side < 0 ? last : first
-      const tolerance = Math.max(2, Math.round(size * RADIUS))
-      const gapTo = Math.max(3, Math.round(size * 0.1))
-      // The hinge is drawn anywhere between the two faces of the wall
-      for (let line = face + side * slack; side * (line - back) >= 0; line -= side) {
-        for (let reach = size - tolerance; reach <= size + tolerance; reach++) {
-          const drawn = arc(line, reach, true)
-          if (drawn < ARC) continue
-          if (drawn - Math.max(arc(line, reach - gapTo, true), arc(line, reach + gapTo, true)) < CONTRAST) continue
-          if (leaf(line, reach) >= LEAF) return true
-        }
-      }
-      return false
-    }
+    const swings = (hinge: number, direction: 1 | -1, side: 1 | -1, size: number) =>
+      match({ across, first, last, hinge, direction, side, size, tolerance: Math.max(2, Math.round(size * RADIUS)) }, true) > 0
 
     const longest = Math.round(MAX_PIECE / metersPerPixel)
     const at = (line: number, p: number) => (across ? p * width + line : line * width + p)
@@ -201,4 +288,69 @@ export function closeDoors(pixels: DetectedPixels, { gray, body }: DoorImage): U
     }
   }
   return proven
+}
+
+/** A found or painted door: the pixels it covers, both ends included */
+export interface DoorBox { x0: number; y0: number; x1: number; y1: number }
+
+export interface DoorSymbol {
+  /** Which end of the door has the hinge, in image coordinates; null for two leaves, which have one at each end */
+  hinge: 'low' | 'high' | null
+  /** Whether it opens toward higher (1) or lower (-1) image coordinates, across the wall */
+  side: 1 | -1
+}
+
+export interface DoorSymbolReader {
+  width: number
+  height: number
+  /** The symbol drawn at a door; null when there is none, or when it could be read in more than one way */
+  read: (box: DoorBox) => DoorSymbol | null
+}
+
+/** Reads door symbols from the image that the doors were found in. The image is only prepared when a door is read. */
+export function doorSymbolReader({ pixels, width, height, widthM }: DetectionInput, wallColor?: 'dark' | 'light'): DoorSymbolReader {
+  const metersPerPixel = widthM / width
+  const slack = slackOf(metersPerPixel)
+  let matchers: { open: ReturnType<typeof symbolMatcher>; ajar: ReturnType<typeof ajarMatcher> } | undefined
+  const prepare = () => {
+    const walls = darkWalls(pixels, wallColor)
+    const gray = new Float32Array(width * height)
+    for (let i = 0; i < gray.length; i++) gray[i] = brightness(walls, i * 4)
+    const ink = findInk(gray, width, height, inkRadius(metersPerPixel))
+    return { open: symbolMatcher(ink, width, height, 2 * slack, slack), ajar: ajarMatcher(ink, width, height, slack) }
+  }
+  return {
+    width, height,
+    read: ({ x0, y0, x1, y1 }) => {
+      const across = y1 - y0 > x1 - x0
+      const [from, to, first, last] = across ? [y0, y1, x0, x1] : [x0, x1, y0, y1]
+      const length = to - from + 1, lengthM = length * metersPerPixel
+      if (lengthM < SINGLE.min || lengthM > DOUBLE.max || last - first > Math.ceil((2 * DEPTH.max) / metersPerPixel)) return null
+      const { open, ajar } = (matchers ??= prepare())
+      const reach = Math.max(1, Math.round(HINGE_REACH / metersPerPixel))
+      const score = (matches: (swing: Swing, any: boolean) => number, end: 'low' | 'high', side: 1 | -1, size: number) => {
+        let best = 0
+        for (let offset = -reach; offset <= reach; offset++) {
+          best = Math.max(best, matches({
+            across, first, last, side, size, hinge: (end === 'low' ? from : to) + offset, direction: end === 'low' ? 1 : -1,
+            // The length is off by up to twice the reach as well
+            tolerance: Math.max(2, Math.round(size * RADIUS), reach),
+          }, false))
+        }
+        return best
+      }
+      if (lengthM <= SINGLE.max) {
+        for (const matches of [ajar, open]) {
+          const options = ([['low', 1], ['low', -1], ['high', 1], ['high', -1]] as const)
+            .map(([hinge, side]) => ({ hinge, side, score: score(matches, hinge, side, length) }))
+            .sort((a, b) => b.score - a.score)
+          if (options[0].score > 0) return options[0].score - options[1].score >= CLEAR ? { hinge: options[0].hinge, side: options[0].side } : null
+        }
+      }
+      if (lengthM < DOUBLE.min) return null
+      const half = Math.round(length / 2)
+      const [plus, minus] = ([1, -1] as const).map(side => Math.min(score(open, 'low', side, half), score(open, 'high', side, half)))
+      return Math.abs(plus - minus) >= CLEAR ? { hinge: null, side: plus > minus ? 1 : -1 } : null
+    },
+  }
 }

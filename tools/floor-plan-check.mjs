@@ -940,6 +940,74 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource,
   const sliding = slidingImport.items.find(item => item.kind === 'door')
   check(sliding?.variant === 'sliding' && Math.abs((sliding.len ?? 0) - 2) < .11, 'wide exterior door candidates become sliding glass doors')
 
+  // Where the hinge is and how a door opens: read from its symbol, then turned with the plan
+  {
+    /** A door in a wall, 1 cm per pixel. From the gap the wall runs along x, and the door opens to +y; `turn` swaps x and y. */
+    const draw = ({ hinge = -1, side = 1, turn = false, style = 'open', light = false }) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 400
+      const g = canvas.getContext('2d')
+      g.fillStyle = light ? '#1f4e9c' : '#fff'; g.fillRect(0, 0, 400, 400)
+      g.strokeStyle = g.fillStyle = light ? '#fff' : '#111'
+      if (turn) g.transform(0, 1, 1, 0, 0, 0)
+      g.fillRect(40, 190, 115, 20); g.fillRect(245, 190, 115, 20)
+      g.translate(200, side < 0 ? 190 : 210)
+      g.scale(hinge, side)
+      g.lineWidth = 2.5
+      g.beginPath()
+      const angle = style === 'ajar' ? Math.PI / 4 : Math.PI / 2
+      if (style === 'open' || style === 'ajar') { g.moveTo(45, 0); g.arc(45, 0, 90, Math.PI, Math.PI - angle, true); g.lineTo(45, 0) }
+      if (style === 'double') for (const end of [-45, 45]) { g.moveTo(end, 0); g.lineTo(end, 45); g.moveTo(0, 0); g.arc(end, 0, 45, end < 0 ? 0 : Math.PI, Math.PI / 2, end > 0) }
+      if (style === 'both') for (const sign of [1, -1]) { g.moveTo(45, 0); g.lineTo(45, sign * 90); g.moveTo(-45, 0); g.arc(45, 0, 90, Math.PI, sign * Math.PI / 2, sign > 0) }
+      if (style === 'line') { g.moveTo(45, 0); g.lineTo(-20, 65) }
+      g.stroke()
+      return { pixels: g.getImageData(0, 0, 400, 400).data, width: 400, height: 400, widthM: 4 }
+    }
+    const boxOf = turn => turn ? { x0: 190, y0: 155, x1: 209, y1: 244 } : { x0: 155, y0: 190, x1: 244, y1: 209 }
+    const read = (options, wallColor) => planDoors.doorSymbolReader(draw(options), wallColor).read(boxOf(options.turn))
+    const wrong = []
+    for (const style of ['open', 'ajar']) for (const turn of [false, true]) for (const hinge of [-1, 1]) for (const side of [-1, 1]) {
+      const found = read({ style, turn, hinge, side })
+      // The hinge is drawn at x = 45 and mirrored by `hinge`
+      if (found?.hinge !== (hinge > 0 ? 'high' : 'low') || found?.side !== side) wrong.push(`${style} ${turn} ${hinge} ${side}: ${JSON.stringify(found)}`)
+    }
+    check(!wrong.length, `the hinge and the side are read from doors drawn open and half open ${wrong.slice(0, 3).join('; ')}`)
+    const light = read({ light: true, hinge: 1, side: -1 })
+    check(light?.hinge === 'high' && light.side === -1, 'door symbols are also read from light lines on a dark background')
+    const none = ['none', 'line', 'both'].map(style => read({ style }))
+    const large = planDoors.doorSymbolReader(draw({})).read({ x0: 20, y0: 190, x1: 380, y1: 209 })
+    check(none.every(found => found === null) && large === null, `without a clear symbol no direction is read (${JSON.stringify(none)})`)
+    // Two leaves are wider than a single door can be
+    const pair = draw({ style: 'double', side: -1 })
+    const leaves = planDoors.doorSymbolReader({ ...pair, widthM: 8 }).read(boxOf(false))
+    check(leaves?.hinge === null && leaves.side === -1, `two leaves show only the side (${JSON.stringify(leaves)})`)
+
+    const size = 400, walls = new ImageData(size, size)
+    const fill = (x, y, w, h, color) => { for (let row = y; row < y + h; row++) for (let column = x; column < x + w; column++) walls.data.set([...color, 210], (row * size + column) * 4) }
+    for (const bar of [[40, 40, 320, 10], [40, 350, 320, 10], [40, 40, 10, 320], [350, 40, 10, 320], [40, 195, 320, 10]]) fill(...bar, [239, 68, 68])
+    // 0.9 m: a wider one would become an opening without a hinge
+    fill(178, 195, 45, 10, [249, 115, 22])
+    const halves = [box(1, 125, 125, 750, 362), box(2, 125, 513, 750, 362)]
+    const turned = []
+    for (const rotation of [0, 90, 180, 270]) for (const hinge of ['low', 'high']) for (const side of [1, -1]) {
+      const plan = { width: 8, aspect: 1, x: 3, z: -5, rotation }
+      const make = symbols => importer.buildFloorPlanImport(plan, halves, walls, { doors: true, windows: false, adaptiveDoorWidths: true, symbols }).items.filter(item => item.kind === 'door')
+      const [door] = make({ width: size, height: size, read: () => ({ hinge, side }) })
+      if (!door?.hinge || !door.swing) { turned.push(`${rotation}: no hinged door`); continue }
+      const at = m.worldToImage(plan, door)
+      const left = door.hinge === 'left' ? 1 : -1, inward = door.swing === 'in' ? 1 : -1
+      const hingeAt = m.worldToImage(plan, { x: door.x - Math.cos(door.rot) * left, z: door.z + Math.sin(door.rot) * left })
+      const opensTo = m.worldToImage(plan, { x: door.x + Math.sin(door.rot) * inward, z: door.z + Math.cos(door.rot) * inward })
+      if (Math.sign(Math.round((hingeAt.x - at.x) * 100)) !== (hinge === 'low' ? -1 : 1) || Math.sign(Math.round((opensTo.y - at.y) * 100)) !== side) turned.push(`${rotation} ${hinge} ${side}`)
+    }
+    check(!turned.length, `doors keep their drawn hinge and side however the plan is turned ${turned.slice(0, 3).join('; ')}`)
+    const plain = { width: 8, aspect: 1, x: 0, z: 0, rotation: 0 }
+    const direction = symbols => importer.buildFloorPlanImport(plain, halves, walls, { doors: true, windows: false, symbols }).items.map(item => `${item.hinge} ${item.swing}`).join()
+    let asked = 0
+    const other = { width: size - 1, height: size, read: () => { asked++; return { hinge: 'high', side: -1 } } }
+    check(/^(left|right) (in|out)$/.test(direction(undefined)) && direction(undefined) === direction({ width: size, height: size, read: () => null }) && direction(other) === direction(undefined) && asked === 0, 'without a symbol, or with another image, the rules decide as before')
+  }
+
   // Generated walls are where the detection has them, not on the 10 cm grid
   {
     const pixels = 1000, metres = 10

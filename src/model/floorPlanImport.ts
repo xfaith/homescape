@@ -1,4 +1,5 @@
 import type { ReferencePlan } from './referencePlan'
+import type { DoorBox, DoorSymbolReader } from './floorPlanDoors'
 import { isOutdoorSpace, spaceOf, VIRTUAL_BOUNDARY_RGB, WALL_OPENING_RGB, type DetectedRoom, type DetectedSpaceType } from './floorPlanDetection'
 import { indoorFloor } from './generate'
 import type { Item, Rect, Room } from './types'
@@ -21,7 +22,10 @@ export interface FloorPlanImport {
   unresolvedVirtualBoundary?: boolean
   openingDiagnostics?: OpeningDiagnostic[]
 }
-export interface OpeningOptions { doors: boolean; windows: boolean; narrowOpenings?: boolean; adaptiveDoorWidths?: boolean; cleanGeometry?: boolean; strictOpenings?: boolean; aboveStreet?: boolean }
+export interface OpeningOptions { doors: boolean; windows: boolean; narrowOpenings?: boolean; adaptiveDoorWidths?: boolean; cleanGeometry?: boolean; strictOpenings?: boolean; aboveStreet?: boolean
+  /** Reads where a door's hinge is and how it opens from the image; without it, and where nothing is drawn, rules decide */
+  symbols?: DoorSymbolReader
+}
 export type OpeningDiagnosticReason = 'accepted' | 'invalid-shape' | 'strict-filter' | 'no-wall' | 'overlap' | 'blocked'
 export interface OpeningDiagnostic {
   kind: 'door' | 'window' | 'wall-opening'
@@ -372,7 +376,7 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
   const {width,height,data}=mask, seen=new Uint8Array(width*height)
   const kind=(i:number)=>data[i*4+3]===0?0:Math.abs(data[i*4]-249)<4&&Math.abs(data[i*4+1]-115)<4?1:Math.abs(data[i*4]-59)<4&&Math.abs(data[i*4+1]-130)<4?2:forcedOpeningPixel(i)?3:0
   const placed: {horizontal:boolean;line:number;u:number;width:number}[]=[]
-  const components:{k:number;w:number;d:number;x:number;z:number;pixels:number}[]=[]
+  const components:{k:number;w:number;d:number;x:number;z:number;pixels:number;box:DoorBox}[]=[]
   for(let i=0;i<seen.length;i++) {
     const k=kind(i); if(!k||seen[i])continue
     const queue=[i]; seen[i]=1; let minX=width,maxX=0,minY=height,maxY=0
@@ -383,7 +387,7 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
     }
     const w=(maxX-minX+1)/width*plan.width,d=(maxY-minY+1)/height*depth
     if(queue.length<4 || (k===1&&!enabled.doors) || (k===2&&!enabled.windows))continue
-    components.push({k,w,d,x:(minX+maxX+1)/2/width*plan.width,z:(minY+maxY+1)/2/height*depth,pixels:queue.length})
+    components.push({k,w,d,x:(minX+maxX+1)/2/width*plan.width,z:(minY+maxY+1)/2/height*depth,pixels:queue.length,box:{x0:minX,y0:minY,x1:maxX,y1:maxY}})
   }
   // Doors first so glazing cannot consume their required passage clearance.
   components.sort((a,b)=>(a.k===2?1:0)-(b.k===2?1:0)||b.pixels-a.pixels)
@@ -403,7 +407,10 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
     }
   }
 
-  for (const { k, w, d, x: mx, z: mz } of components) {
+  // An image that changed since the detection no longer fits the mask
+  const symbols = enabled.symbols?.width === width && enabled.symbols.height === height ? enabled.symbols : undefined
+
+  for (const { k, w, d, x: mx, z: mz, box } of components) {
     const span = Math.max(w, d), thickness = Math.min(w, d)
     const diagnostic = { kind: (k === 1 ? 'door' : k === 2 ? 'window' : 'wall-opening') as OpeningDiagnostic['kind'], widthM: span, thicknessM: thickness, imageX: mx / plan.width, imageY: mz / depth }
     if (span < .5 || span / thickness < 1.35 || (k === 1 && span > SLIDING_DOOR.max + .2)) {
@@ -431,6 +438,15 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
         ...(enabled.narrowOpenings && span >= .55 ? [{ width: clamp(Math.floor(span * 20) / 20, .6, .9), type: 'opening' as const }] : []),
       ]
     }
+    const symbol = k === 1 ? symbols?.read(box) : null
+    /** From the middle of the door to its drawn hinge, and to where it opens, in the plan */
+    const toward = (x: number, z: number) => {
+      const point = world(mx + x, mz + z)
+      return { x: point.x - p.x, z: point.z - p.z }
+    }
+    const along = symbol?.hinge ? (symbol.hinge === 'low' ? -1 : 1) : 0
+    const toHinge = along ? toward(w >= d ? along : 0, w >= d ? 0 : along) : null
+    const toOpen = symbol ? toward(w >= d ? 0 : symbol.side, w >= d ? symbol.side : 0) : null
     const loose = k === 3 || !enabled.strictOpenings
     let accepted = false, duplicate = false, foundWall = false
     for (const variant of variants) {
@@ -458,7 +474,11 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
           : openingWidth !== 1 ? { len: openingWidth } : {}
         const item: Item = { id: uid('it'), kind: k === 2 ? 'window' : 'door', x, z, rot, ...shape }
         if (variant.type === 'hinged') {
-          item.hinge = (u - r.a0 < r.a1 - u) === (Math.cos(rot) - Math.sin(rot) > 0) ? 'left' : 'right'
+          // Seen from the room of the door, left is toward (-cos, sin). Without a symbol the hinge is at the closer end of the wall.
+          item.hinge = toHinge ? (toHinge.z * Math.sin(rot) - toHinge.x * Math.cos(rot) > 0 ? 'left' : 'right')
+            : (u - r.a0 < r.a1 - u) === (Math.cos(rot) - Math.sin(rot) > 0) ? 'left' : 'right'
+          // Only tried first: where the door does not fit like that, it opens the other way
+          if (toOpen) item.swing = toOpen.x * fx + toOpen.z * fz > 0 ? 'in' : 'out'
           // Resolve this door together with the hinged doors near it (in/in, in/out, out/in, out/out at tight
           // junctions). Doors further away cannot share a swing area, so they stay fixed: searching every door of the
           // plan grows exponentially with the number of doors.
