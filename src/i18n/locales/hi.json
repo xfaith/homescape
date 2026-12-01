@@ -2239,5 +2239,11 @@
  "{room}: press Enter to select it.": "{room}: चुनने के लिए Enter दबाएँ।",
  "No room here. Press Enter to see why.": "यहाँ कोई कमरा नहीं है। कारण देखने के लिए Enter दबाएँ।",
  "Move to the end and press Enter. Escape cancels.": "आखिर तक जाएँ और Enter दबाएँ। Escape से रद्द होता है।",
- "Move with the arrow keys and press Enter to start a line.": "ऐरो कुंजियों से चलें और लाइन शुरू करने के लिए Enter दबाएँ।"
+ "Move with the arrow keys and press Enter to start a line.": "ऐरो कुंजियों से चलें और लाइन शुरू करने के लिए Enter दबाएँ।",
+ "Suggestions": "सुझाव",
+ "Found on the plan. They are only added when you choose them. The arrow points up the stairs.": "प्लान पर मिले। आपके चुनने पर ही जोड़े जाते हैं। तीर सीढ़ियों पर ऊपर जाने की दिशा दिखाता है।",
+ "There is not enough room for the stairs here.": "यहाँ सीढ़ियों के लिए पर्याप्त जगह नहीं है।",
+ "Turn around": "उल्टा घुमाएँ",
+ "Add to the floor": "मंज़िल में जोड़ें",
+ "Added to the floor": "मंज़िल में जोड़ा गया"
 }

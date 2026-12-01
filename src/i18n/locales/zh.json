@@ -2239,5 +2239,11 @@
  "{room}: press Enter to select it.": "{room}:按 Enter 选择。",
  "No room here. Press Enter to see why.": "这里没有房间。按 Enter 查看原因。",
  "Move to the end and press Enter. Escape cancels.": "移动到终点并按 Enter。按 Escape 取消。",
- "Move with the arrow keys and press Enter to start a line.": "用方向键移动,按 Enter 开始画线。"
+ "Move with the arrow keys and press Enter to start a line.": "用方向键移动,按 Enter 开始画线。",
+ "Suggestions": "建议",
+ "Found on the plan. They are only added when you choose them. The arrow points up the stairs.": "在平面图上找到。只有选择后才会添加。箭头指向上楼的方向。",
+ "There is not enough room for the stairs here.": "这里没有足够的空间放置楼梯。",
+ "Turn around": "调转方向",
+ "Add to the floor": "添加到楼层",
+ "Added to the floor": "已添加到楼层"
 }

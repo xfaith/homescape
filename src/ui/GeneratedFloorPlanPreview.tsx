@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react'
 import { Focus, Minus, Plus, X } from 'lucide-react'
 import { msg, t } from '@/i18n'
 import { fitFloorPlan, positive, worldToImage } from '@/model/floorPlanCoordinates'
+import { CATALOG } from '@/model/catalog'
 import type { FloorPlanImport, OpeningDiagnosticReason } from '@/model/floorPlanImport'
+import { isAdded } from '@/model/floorPlanSuggestions'
+import { stairsSize } from '@/model/stairs'
 import { wallRuns } from '@/model/geometry'
 import type { ReferencePlan } from '@/model/referencePlan'
 import { useNight } from '@/scene/useNight'
@@ -37,7 +40,17 @@ export function GeneratedGeometrySvg({ plan, preview, className, selectedItemId,
       const to = run.horizontal ? uv(run.a1, run.line) : uv(run.line, run.a1)
       return <line key={`${room.id}:virtual:${index}`} x1={from[0]} y1={from[1]} x2={to[0]} y2={to[1]} stroke="#0d9488" strokeWidth="3" strokeDasharray="8 5" />
     }))}
-    {preview.items.map(item => {
+    {preview.suggestions?.filter(entry => entry.fits).map(({ item }) => {
+      const { w, l } = stairsSize(item), added = isAdded(preview, item.id)
+      const at = (x: number, z: number) => uv(item.x + x * Math.cos(item.rot) + z * Math.sin(item.rot), item.z - x * Math.sin(item.rot) + z * Math.cos(item.rot)).join(' ')
+      // They climb toward -z
+      return <g key={item.id} data-generated-stairs={added ? 'added' : 'suggested'} fill="none" stroke="#7c3aed" strokeWidth={added ? 4 : 3} strokeDasharray={added ? undefined : '7 5'}>
+        <title>{CATALOG[item.kind].label}</title>
+        <path d={`M${at(-w / 2, -l / 2)}L${at(w / 2, -l / 2)}L${at(w / 2, l / 2)}L${at(-w / 2, l / 2)}Z`} fill="#7c3aed" fillOpacity={added ? 0.25 : 0.08} />
+        <path data-stairs-arrow strokeDasharray="none" d={`M${at(0, l / 2 - 0.3)}L${at(0, -l / 2 + 0.3)}M${at(-0.2, -l / 2 + 0.6)}L${at(0, -l / 2 + 0.3)}L${at(0.2, -l / 2 + 0.6)}`} />
+      </g>
+    })}
+    {preview.items.filter(item => item.kind !== 'stairs').map(item => {
       const width = item.kind === 'window' ? (item.len ?? 1.2) : (item.len ?? 1)
       const cx = item.x - Math.sin(item.rot) * .21, cz = item.z - Math.cos(item.rot) * .21
       const from = uv(cx - Math.cos(item.rot) * width / 2, cz + Math.sin(item.rot) * width / 2)

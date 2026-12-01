@@ -47,7 +47,7 @@ A PDF can come from anyone:
 - `model/floorPlanGuide.ts` holds the pure changes of a session (`withDetection`, `remembered`, `undone`) and what is outdated.
 - `model/floorPlanRegions.ts` compares and moves detected regions; `model/floorPlanDetection.ts` detects them (`detectPixels`, without any browser function), `model/floorPlanDetector.ts` runs that in the background, `model/floorPlanPolarity.ts` handles light walls and `model/floorPlanAuto.ts` ranks results; `model/floorPlanImport.ts` turns them into native rooms and items.
 - `detectPixels` is a list of steps, and their order matters: walls and first guesses (`floorPlanScan.ts`), doors with a symbol (`floorPlanDoors.ts`), corrections of the guesses (`floorPlanCleanup.ts`), rooms (`floorPlanRooms.ts`) and the mask (`floorPlanMask.ts`). `floorPlanOutlines.ts` fills outlined walls before that.
-- `buildFloorPlanImport` puts the rooms on a grid (`floorPlanGrid.ts`), moves its lines to the walls (`floorPlanLines.ts`) and places doors and windows (`floorPlanOpenings.ts`).
+- `buildFloorPlanImport` puts the rooms on a grid (`floorPlanGrid.ts`), moves its lines to the walls (`floorPlanLines.ts`) and places doors and windows (`floorPlanOpenings.ts`). `floorPlanSuggestions.ts` finds what else could be added.
 - `floorPlanMask.ts` is the only place that writes or reads mask colors: the mask is stored as an image, so they are data.
 - `floorPlanFlood.ts` finds connected cells. It visits them in a fixed order that some results depend on. The searches in `floorPlanOutlines.ts` (stops at the edge of the image), `floorPlanGaps.ts` (ways out) and `absorbLeftovers` (counts steps) work differently and do not use it.
 - `model/floorPlanProject.ts` is the saved format, `model/floorPlanDrafts.ts` the browser storage.
@@ -268,6 +268,18 @@ Automatic hinged-door placement evaluates the detected doors as a group. At tigh
 A door candidate wider than any hinged door (over 1.3 m) becomes a sliding glass door on an exterior wall, or a doorless wall opening on an interior wall, before the standard 1 m hinged door is tried. Narrower hinged doors (adaptive widths) need only their own width plus clearance, not the 1.3 m standard wall, so they can fill the short shared walls the readiness report warns about. The generated-door editor offers Hinged, Sliding glass and Wall opening. Room containment and the normal native placement rules still validate every result; adaptive widths and doorless-opening fallbacks remain separate later options.
 
 Manual wall-opening strokes are encoded separately from detected door candidates. They remain barriers during room detection, appear yellow in the correction and generation previews, and import directly as native `door` items with `variant: "opening"`. Because they express explicit user intent, they do not depend on automatic-door placement being enabled or on its strict-candidate filter.
+
+## Suggestions
+
+After the preview is made, `suggestItems` looks for other things on the plan. So far that is only stairs. Suggestions are never added by themselves: they stay apart from the generated items (`FloorPlanImport.suggestions`), dashed in the preview, until the user adds them. An added one can be taken out again. They belong to the preview and are not stored.
+
+- **Finding stairs** (`floorPlanStairs.ts`): at least six thin lines as long as a flight is wide (0.65 to 1.6 m), evenly spaced by 20 to 36 cm, that end at the same places, with little in between. At most one line may run along the flight (the arrow). More of them are tiles.
+- A line only has to be darker than both of its sides, not than everything around it: walls at the ends of pale treads would hide them.
+- **Placing them:** always Homescape's straight stairs of 1 × 3.2 m, whatever the drawn size. The 3D model has only this size, so with another one it would no longer match the space it takes and the hole in the floor above. They may move up to 60 cm along the flight and 20 cm across it, and have to pass the normal placement rules, which are checked again when they are added. Without enough room the list says so.
+- The drawing does not always show which end is up. The arrow in the preview points up, and the user can turn the stairs around.
+- Two flights beside each other are one staircase with a landing. Which way it turns is not known, so it is not suggested. Steps outside are not suggested either.
+
+Toilets, sinks, ovens and other fixtures are not looked for yet: plans draw them in many ways. The random plans have no stairs, so they only show false finds. Real plans with stairs that were not used to choose these values are still needed.
 
 ## Detection diagnostics
 

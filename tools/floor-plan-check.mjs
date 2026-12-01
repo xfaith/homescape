@@ -41,8 +41,11 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource,
   const planSample = await import('/src/model/floorPlanSample.ts')
   const planOutlines = await import('/src/model/floorPlanOutlines.ts')
   const planDoors = await import('/src/model/floorPlanDoors.ts')
+  const planStairs = await import('/src/model/floorPlanStairs.ts')
+  const planSuggestions = await import('/src/model/floorPlanSuggestions.ts')
   const wallColors = await import('/src/model/floorPlanWallColor.ts')
   const geometryModel = await import('/src/model/geometry.ts')
+  const rulesModel = await import('/src/model/rules.ts')
   const projects = await import('/src/model/floorPlanProject.ts')
   const near = (a, b, epsilon = 1e-9) => Math.abs(a - b) <= epsilon
   const checks = []
@@ -1006,6 +1009,89 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource,
     let asked = 0
     const other = { width: size - 1, height: size, read: () => { asked++; return { hinge: 'high', side: -1 } } }
     check(/^(left|right) (in|out)$/.test(direction(undefined)) && direction(undefined) === direction({ width: size, height: size, read: () => null }) && direction(other) === direction(undefined) && asked === 0, 'without a symbol, or with another image, the rules decide as before')
+  }
+
+  // Stairs are found by their treads, and nothing else with lines is taken for them
+  {
+    const size = 500
+    /** 2 cm per pixel; `turn` swaps x and y */
+    const draw = (paint, { turn = false, light = false } = {}) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = size
+      const g = canvas.getContext('2d')
+      g.fillStyle = light ? '#1f4e9c' : '#fff'; g.fillRect(0, 0, size, size)
+      if (turn) g.transform(0, 1, 1, 0, 0, 0)
+      g.strokeStyle = g.fillStyle = light ? '#fff' : '#222'
+      paint(g)
+      return { pixels: g.getImageData(0, 0, size, size).data, width: size, height: size, widthM: 10 }
+    }
+    const find = (input, color) => planStairs.findStairs(polarity.brightnessOf(polarity.darkWalls(input.pixels, color)), size, size, .02)
+    /** Horizontal lines: the flight runs from top to bottom */
+    const lines = (g, { x = 200, y = 150, length = 50, step = 13, count = 12, color } = {}) => {
+      if (color) g.fillStyle = color
+      for (let i = 0; i < count; i++) g.fillRect(x, y + Math.round(i * step), length, 1)
+    }
+    const walls = g => { g.fillStyle = '#222'; g.fillRect(190, 140, 10, 180); g.fillRect(250, 140, 10, 180) }
+    const flights = [
+      g => lines(g),
+      // Pale treads between dark walls, with the arrow across them
+      g => { walls(g); lines(g, { color: '#c4c4c4' }); g.fillRect(224, 155, 1, 140) },
+    ]
+    const boxes = [false, true].flatMap(turn => flights.map(flight => {
+      const found = find(draw(flight, { turn }))
+      const { box, alongX, treads } = found[0] ?? {}
+      const [a0, a1, b0, b1] = !box ? [] : turn ? [box.x0, box.x1, box.y0, box.y1] : [box.y0, box.y1, box.x0, box.x1]
+      return found.length === 1 && treads === 12 && alongX === turn && Math.abs(a0 - 150) <= 2 && Math.abs(a1 - 293) <= 2 && Math.abs(b0 - 200) <= 3 && Math.abs(b1 - 249) <= 3
+    }))
+    // These few lines alone are not enough to recognize a dark background
+    const inverted = find(draw(g => lines(g), { light: true }), 'light')
+    check(boxes.every(Boolean) && inverted.length === 1 && inverted[0].treads === 12, `stairs are found in both directions, with pale treads between dark walls and light on dark (${boxes.join()})`)
+    const others = {
+      boards: g => lines(g, { x: 50, length: 400, count: 20 }),
+      tiles: g => { lines(g, { x: 50, length: 300, step: 15, count: 20 }); for (let x = 50; x <= 350; x += 15) g.fillRect(x, 150, 1, 285) },
+      'small tiles': g => { lines(g, { length: 60, step: 15 }); for (let x = 200; x <= 260; x += 15) g.fillRect(x, 150, 1, 165) },
+      hangers: g => lines(g, { step: 3, count: 40 }),
+      shelves: g => lines(g, { count: 5 }),
+      uneven: g => [0, 11, 28, 39, 57, 69, 86, 97].forEach(y => g.fillRect(200, 150 + y, 50, 1)),
+      'shifting ends': g => { for (let i = 0; i < 12; i++) g.fillRect(200 + (i % 2) * 25, 150 + i * 13, 50, 1) },
+      hatching: g => { for (let i = 0; i < 60; i++) { g.beginPath(); g.moveTo(200, 150 + i * 5); g.lineTo(250, 100 + i * 5); g.stroke() } },
+      'thick bars': g => { for (let i = 0; i < 12; i++) g.fillRect(200, 150 + i * 13, 50, 6) },
+    }
+    const mistaken = Object.entries(others).filter(([, paint]) => [false, true].some(turn => find(draw(paint, { turn })).length)).map(([name]) => name)
+    check(!mistaken.length, `boards, tiles, hangers, shelves and hatching are no stairs ${mistaken.join()}`)
+
+    // Suggested where they are drawn, however the plan is turned, and only added when asked
+    const input = draw(g => lines(g))
+    const halves = [box(1, 50, 50, 900, 890)], mask = new ImageData(size, size)
+    for (let i = 0; i < size; i++) for (let w = 15; w < 25; w++) for (const [x, y] of [[i, w], [i, size - 1 - w], [w, i], [size - 1 - w, i]]) mask.data.set([239, 68, 68, 210], (y * size + x) * 4)
+    const make = (rotation, room = halves) => {
+      const plan = { width: 10, aspect: 1, x: 4, z: -3, rotation }
+      const made = importer.buildFloorPlanImport(plan, room, mask, { doors: false, windows: false })
+      return { plan, preview: { ...made, suggestions: planSuggestions.suggestItems(plan, input, undefined, made) } }
+    }
+    const turned = [0, 90, 180, 270].map(rotation => {
+      const { plan, preview } = make(rotation), [suggestion] = preview.suggestions
+      if (preview.suggestions.length !== 1 || !suggestion.fits || preview.items.length) return false
+      const { item } = suggestion, at = m.worldToImage(plan, item)
+      const up = m.worldToImage(plan, { x: item.x - Math.sin(item.rot), z: item.z - Math.cos(item.rot) })
+      // The drawn flight runs from top to bottom
+      return item.kind === 'stairs' && !item.len && Math.abs(at.x - .45) < .006 && Math.abs(at.y - .4435) < .006 && Math.abs(up.x - at.x) < .001 && Math.abs(Math.abs(up.y - at.y) - .1) < .001
+    })
+    check(turned.every(Boolean), `stairs are suggested where they are drawn, in their direction, however the plan is turned (${turned.join()})`)
+    const { preview } = make(0), id = preview.suggestions[0].item.id, untouched = JSON.stringify(preview)
+    const added = planSuggestions.toggleSuggestion(preview, id), around = planSuggestions.turnSuggestion(added, id)
+    const removed = planSuggestions.toggleSuggestion(around, id)
+    const half = Math.abs(Math.abs(around.items[0].rot - added.items[0].rot) - Math.PI) < 1e-9
+    check(added.items.length === 1 && rulesModel.checkItem({ id: 'l', name: '', rooms: added.rooms, items: added.items }, added.items[0], id).ok && half && around.suggestions[0].item.rot === around.items[0].rot && removed.items.length === 0 && planSuggestions.toggleSuggestion(preview, 'other') === null && JSON.stringify(preview) === untouched, 'a suggestion is added, turned around and taken out again without changing anything else')
+    const small = make(0, [box(1, 405, 270, 90, 360)]).preview, outside = make(0, [box(1, 50, 50, 900, 890, { spaceType: 'patio' })]).preview
+    const tight = small.suggestions[0]
+    // Something else is there by the time it is added
+    const taken = { ...preview, items: [{ id: 'sofa', kind: 'sofa', x: preview.suggestions[0].item.x, z: preview.suggestions[0].item.z, rot: 0 }] }
+    check(small.suggestions.length === 1 && !tight.fits && planSuggestions.toggleSuggestion(small, tight.item.id) === null && outside.suggestions.length === 0 && planSuggestions.toggleSuggestion(taken, id) === null, `stairs that do not fit cannot be added, and steps outside are not suggested (${small.suggestions.length}, ${tight?.fits}, ${outside.suggestions.length})`)
+    // With a narrow gap their treads are too long for one flight
+    const room = make(0), pairs = [255, 262].map(x => draw(g => { lines(g); lines(g, { x }) }))
+    const suggested = pairs.map(pair => planSuggestions.suggestItems(room.plan, pair, undefined, room.preview).length)
+    check(find(pairs[1]).length === 2 && suggested.join() === '0,0', 'two flights beside each other are one staircase with a landing, so neither is suggested')
   }
 
   // Generated walls are where the detection has them, not on the 10 cm grid
@@ -2284,6 +2370,85 @@ await studio.close()
   })
   report(closed.view > small.view + 100 && legend, `closing the panel gives its space to the plan, and the legend is not cut off (${small.view} to ${closed.view} px, ${legend})`)
   await keyContext.close()
+}
+
+// Stairs on the plan are suggested, and only generated when they are added
+{
+  const stairsContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-GB' })
+  const tab = await stairsContext.newPage()
+  const stairsErrors = []
+  tab.on('pageerror', error => stairsErrors.push(error.message))
+  tab.on('console', message => { if (message.type() === 'error') stairsErrors.push(message.text()) })
+  await tab.goto(BASE)
+  await tab.waitForSelector('body[data-ready="1"]')
+  await tab.evaluate(() => { window.__homescape.setMode('edit'); window.__homescape.getState().layout.addLevel({}) })
+  const stairsPlan = Buffer.from(await tab.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1000
+    canvas.height = 800
+    const g = canvas.getContext('2d')
+    g.fillStyle = '#fff'; g.fillRect(0, 0, 1000, 800)
+    g.fillStyle = '#000'
+    for (const bar of [[100, 100, 800, 20], [100, 680, 800, 20], [100, 100, 20, 600], [880, 100, 20, 600], [500, 100, 20, 600]]) g.fillRect(...bar)
+    g.fillStyle = '#555'
+    for (let i = 0; i < 12; i++) g.fillRect(250, 230 + i * 26, 100, 2)
+    return canvas.toDataURL('image/png').split(',')[1]
+  }), 'base64')
+  await tab.getByLabel('Upload reference image').setInputFiles({ name: 'stairs.png', mimeType: 'image/png', buffer: stairsPlan })
+  await tab.locator('[data-image-next]').click()
+  await tab.locator('#reference-width').fill('10 m')
+  await tab.locator('#reference-width').press('Enter')
+  await tab.locator('[data-continue-detect]').click()
+  await tab.locator('[data-plan-type="simple"]').click()
+  await tab.locator('[data-detect]').click()
+  await tab.waitForFunction(() => Object.values(window.__homescape.floorPlan().sessions)[0]?.rooms?.length === 2)
+  await tab.locator('section[aria-label="2D floor plan workspace"][aria-busy="false"]').waitFor()
+  await tab.locator('[data-reference-plan] [data-guide-step="review"]').click()
+  await tab.getByRole('button', { name: 'Preview 3D floor plan' }).first().click()
+  const list = tab.locator('[data-plan-suggestions="1"]'), toggle = list.locator('[data-suggestion-toggle]')
+  await list.waitFor()
+  const large = tab.locator('section[aria-label="Generated room geometry preview"]')
+  const drawnAs = async () => (await large.locator('[data-generated-stairs]').evaluateAll(nodes => nodes.map(node => node.dataset.generatedStairs))).join()
+  const before = await drawnAs(), off = await toggle.getAttribute('aria-pressed')
+  await tab.screenshot({ path: 'shots/floor-plan-stairs.png' })
+  const arrow = () => large.locator('[data-stairs-arrow]').getAttribute('d')
+  const firstArrow = await arrow()
+  await toggle.click()
+  const after = await drawnAs(), on = await toggle.getAttribute('aria-pressed')
+  await list.locator('[data-suggestion-turn]').click()
+  const turnedArrow = await arrow()
+  report(before === 'suggested' && off === 'false' && after === 'added' && on === 'true' && firstArrow !== turnedArrow && await drawnAs() === 'added', `stairs are only suggested until they are added, and can be turned around (${before}, ${after})`)
+  await toggle.click()
+  const takenOut = await drawnAs()
+  await toggle.click()
+  await tab.screenshot({ path: 'shots/floor-plan-stairs-added.png' })
+  await tab.setViewportSize({ width: 390, height: 844 })
+  const open = tab.locator('#panel-open-sheet')
+  if (await open.isVisible().catch(() => false)) await open.click()
+  await tab.keyboard.press('Escape')
+  await list.scrollIntoViewIfNeeded()
+  await tab.waitForTimeout(500)
+  const phone = await list.evaluate(node => {
+    const inside = [...node.querySelectorAll('button')].every(button => {
+      const box = button.getBoundingClientRect()
+      return box.left >= 0 && box.right <= innerWidth && box.height >= 40
+    })
+    return inside && node.scrollWidth <= node.clientWidth
+  })
+  await tab.screenshot({ path: 'shots/floor-plan-stairs-phone.png' })
+  report(takenOut === 'suggested' && phone, `an added suggestion can be taken out again, and its buttons fit on a phone (${takenOut}, ${phone})`)
+  await tab.setViewportSize({ width: 1440, height: 900 })
+  await tab.getByRole('button', { name: 'Generate 3D floor plan' }).click()
+  const built = () => tab.evaluate(() => {
+    const { layout, levelId } = window.__homescape.getState().layout
+    return layout.levels.find(level => level.id === levelId).items.filter(item => item.kind === 'stairs').length
+  })
+  const generatedStairs = await tab.waitForFunction(() => {
+    const { layout, levelId } = window.__homescape.getState().layout
+    return layout.levels.find(level => level.id === levelId).rooms.length === 2
+  }, null, { timeout: 10_000 }).then(built, () => -1)
+  report(generatedStairs === 1 && !stairsErrors.length, `added stairs are generated with the floor, without errors (${generatedStairs}) ${stairsErrors.slice(0, 2).join('; ')}`)
+  await stairsContext.close()
 }
 
 // The comparison of a tall plan, which was stretched to the window before

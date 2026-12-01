@@ -1,7 +1,9 @@
-import { AlertTriangle, CheckCircle2, X } from 'lucide-react'
+import { AlertTriangle, Check, CheckCircle2, Plus, RotateCw, X } from 'lucide-react'
 import { t } from '@/i18n'
-import { HINGED_DOOR, isSlidingDoor, isWallOpening, SLIDING_DOOR, STANDARD_DOOR_WALL_MIN, WALL_OPENING } from '@/model/catalog'
+import { CATALOG, HINGED_DOOR, isSlidingDoor, isWallOpening, SLIDING_DOOR, STANDARD_DOOR_WALL_MIN, WALL_OPENING } from '@/model/catalog'
+import type { FloorPlanImport } from '@/model/floorPlanImport'
 import type { GeneratedDoorPatch, FloorPlanValidationIssue } from '@/model/floorPlanReview'
+import { isAdded } from '@/model/floorPlanSuggestions'
 import type { Item } from '@/model/types'
 import { formatLength, useUnits, type Units } from '@/model/units'
 
@@ -31,6 +33,28 @@ export function FloorPlanReadiness({ issues }: { issues: FloorPlanValidationIssu
     </div>
     {!issues.length && <p className="opacity-75">{t('No structural generation problems were found.')}</p>}
     {issues.map(issue => <p key={issue.code} className={issue.severity === 'error' ? 'text-red-400' : 'text-orange-400'}>{issue.severity === 'error' ? t('Error') : t('Warning')}: {issueMessage(issue, units)}</p>)}
+  </section>
+}
+
+/** Things found on the plan. They are dashed in the preview until they are added. */
+export function PlanSuggestions({ preview, onToggle, onTurn }: { preview: FloorPlanImport; onToggle: (id: string) => void; onTurn: (id: string) => void }) {
+  if (!preview.suggestions?.length) return null
+  return <section data-plan-suggestions={preview.suggestions.length} className="grid grid-cols-1 gap-2 rounded-lg border border-line p-2">
+    <p className="font-semibold">{t('Suggestions')}</p>
+    <p className="text-ink-3">{t('Found on the plan. They are only added when you choose them. The arrow points up the stairs.')}</p>
+    {preview.suggestions.map(({ item, fits }) => {
+      const added = isAdded(preview, item.id)
+      return <div key={item.id} data-suggestion={item.kind} data-suggestion-added={added} className="flex min-w-0 flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1">{CATALOG[item.kind].label}{!fits && <span className="block text-warn">{t('There is not enough room for the stairs here.')}</span>}</span>
+        {fits && <>
+          <button type="button" data-suggestion-turn title={t('Turn around')} aria-label={t('Turn around')} onClick={() => onTurn(item.id)} className="grid size-10 shrink-0 place-items-center rounded-lg border border-line"><RotateCw size={15} /></button>
+          <button type="button" data-suggestion-toggle aria-pressed={added} onClick={() => onToggle(item.id)}
+            className={`flex min-h-10 shrink-0 items-center gap-1 rounded-lg border px-3 font-semibold ${added ? 'border-brand bg-brand-50 text-brand' : 'border-line'}`}>
+            {added ? <Check size={15} /> : <Plus size={15} />}{added ? t('Added to the floor') : t('Add to the floor')}
+          </button>
+        </>}
+      </div>
+    })}
   </section>
 }
 

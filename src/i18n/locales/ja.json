@@ -2239,5 +2239,11 @@
  "{room}: press Enter to select it.": "{room}: Enterを押すと選択します。",
  "No room here. Press Enter to see why.": "ここに部屋はありません。Enterを押すと理由を表示します。",
  "Move to the end and press Enter. Escape cancels.": "終点まで移動してEnterを押してください。Escapeでキャンセルします。",
- "Move with the arrow keys and press Enter to start a line.": "矢印キーで移動し、Enterを押して線を引き始めます。"
+ "Move with the arrow keys and press Enter to start a line.": "矢印キーで移動し、Enterを押して線を引き始めます。",
+ "Suggestions": "提案",
+ "Found on the plan. They are only added when you choose them. The arrow points up the stairs.": "間取り図で見つかったものです。選んだ場合だけ追加されます。矢印は階段を上る方向を示します。",
+ "There is not enough room for the stairs here.": "ここには階段を置くスペースが足りません。",
+ "Turn around": "反対向きにする",
+ "Add to the floor": "この階に追加",
+ "Added to the floor": "この階に追加済み"
 }

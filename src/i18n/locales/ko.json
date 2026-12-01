@@ -2239,5 +2239,11 @@
  "{room}: press Enter to select it.": "{room}: Enter를 누르면 선택합니다.",
  "No room here. Press Enter to see why.": "여기에는 방이 없습니다. Enter를 누르면 이유를 볼 수 있습니다.",
  "Move to the end and press Enter. Escape cancels.": "끝까지 이동한 뒤 Enter를 누르세요. Escape를 누르면 취소합니다.",
- "Move with the arrow keys and press Enter to start a line.": "화살표 키로 이동하고 Enter를 눌러 선을 시작하세요."
+ "Move with the arrow keys and press Enter to start a line.": "화살표 키로 이동하고 Enter를 눌러 선을 시작하세요.",
+ "Suggestions": "제안",
+ "Found on the plan. They are only added when you choose them. The arrow points up the stairs.": "평면도에서 찾은 항목입니다. 선택한 경우에만 추가됩니다. 화살표는 계단을 올라가는 방향입니다.",
+ "There is not enough room for the stairs here.": "여기에는 계단을 놓을 공간이 부족합니다.",
+ "Turn around": "반대로 돌리기",
+ "Add to the floor": "이 층에 추가",
+ "Added to the floor": "이 층에 추가됨"
 }

@@ -2239,5 +2239,11 @@
  "{room}: press Enter to select it.": "{room}: seçmek için Enter tuşuna bas.",
  "No room here. Press Enter to see why.": "Burada oda yok. Nedenini görmek için Enter tuşuna bas.",
  "Move to the end and press Enter. Escape cancels.": "Bitiş noktasına git ve Enter tuşuna bas. Escape iptal eder.",
- "Move with the arrow keys and press Enter to start a line.": "Ok tuşlarıyla ilerle ve çizgiye başlamak için Enter tuşuna bas."
+ "Move with the arrow keys and press Enter to start a line.": "Ok tuşlarıyla ilerle ve çizgiye başlamak için Enter tuşuna bas.",
+ "Suggestions": "Öneriler",
+ "Found on the plan. They are only added when you choose them. The arrow points up the stairs.": "Planda bulundu. Yalnızca seçersen eklenir. Ok, merdivenin yukarı çıkış yönünü gösterir.",
+ "There is not enough room for the stairs here.": "Burada merdiven için yeterli yer yok.",
+ "Turn around": "Ters çevir",
+ "Add to the floor": "Kata ekle",
+ "Added to the floor": "Kata eklendi"
 }

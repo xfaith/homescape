@@ -21,6 +21,13 @@ export type { OpeningCandidateCounts, OpeningDiagnostic, OpeningDiagnosticReason
  * the exact walls (floorPlanLines.ts), then the openings (floorPlanOpenings.ts).
  */
 
+/** Something found on the plan that the user can add (floorPlanSuggestions.ts) */
+export interface PlanSuggestion {
+  item: Item
+  /** Whether there is room for it */
+  fits: boolean
+}
+
 export interface FloorPlanImport {
   rooms: Room[]
   items: Item[]
@@ -29,6 +36,8 @@ export interface FloorPlanImport {
   virtualBoundaries?: number
   unresolvedVirtualBoundary?: boolean
   openingDiagnostics?: OpeningDiagnostic[]
+  /** Not part of the generated floor: only what the user adds gets into `items` */
+  suggestions?: PlanSuggestion[]
 }
 
 export interface ImportOptions extends OpeningOptions {

@@ -15,7 +15,7 @@ import { formatArea, formatLength, formatThickness, useUnits } from '@/model/uni
 import { FloorCheck } from './FloorPlanGuide'
 import { OPENING_KIND_LABEL, OPENING_REASON, roomLabel, SPACE_LABEL } from './floorPlanLabels'
 import { openStep, useFloorEmpty } from './useFloorPlanGuide'
-import { FloorPlanReadiness, GeneratedDoorEditor } from './GeneratedFloorPlanReview'
+import { FloorPlanReadiness, GeneratedDoorEditor, PlanSuggestions } from './GeneratedFloorPlanReview'
 import { GeneratedGeometrySvg } from './GeneratedFloorPlanPreview'
 
 interface Props {
@@ -43,6 +43,8 @@ interface Props {
   onCancelPreview: () => void
   onSelectItem: (id: string | null) => void
   onEditDoor: (patch: GeneratedDoorPatch) => void
+  onToggleSuggestion: (id: string) => void
+  onTurnSuggestion: (id: string) => void
   onGenerate: () => void
 }
 
@@ -128,6 +130,7 @@ export function FloorPlanReviewStep(props: Props) {
         </div>
         <p className="text-ink-3">{t('Select a generated door in the preview to adjust its type, width, hinge or opening direction.')}</p>
         {selectedDoor && <GeneratedDoorEditor door={selectedDoor} onChange={props.onEditDoor} onClose={() => props.onSelectItem(null)} />}
+        <PlanSuggestions preview={preview} onToggle={props.onToggleSuggestion} onTurn={props.onTurnSuggestion} />
         <p>{tn(preview.rooms.length, '{count} room', '{count} rooms')} · {tn(preview.items.filter(item => item.kind === 'door' && !doorless(item)).length, '{count} door', '{count} doors')} · {tn(preview.items.filter(item => item.kind === 'window').length, '{count} window', '{count} windows')} · {tn(preview.items.filter(doorless).length, '{count} doorless opening', '{count} doorless openings')}</p>
         <p className="text-ink-3">{t('Uses native {height} walls. Review the generated geometry in the editor.', { height: formatLength(WALL_H, units) })}{session.includeDoors && ` ${t('Standard doors are {width} wide; narrower doors are optional. Adjust up to {max} in the editor.', { width: formatLength(HINGED_DOOR.def, units), max: formatLength(HINGED_DOOR.max, units) })}`}</p>
         {!!preview.virtualBoundaries && <p className="text-ink-2">{tn(preview.virtualBoundaries, '{count} virtual room boundary', '{count} virtual room boundaries')}</p>}

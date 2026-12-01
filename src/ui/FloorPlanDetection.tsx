@@ -16,6 +16,7 @@ import { imageOptions, redone, remembered, reviewTasks, undone, withDetection, t
 import { buildFloorPlanImport, countOpeningCandidates, readOpeningMask, type FloorPlanImport, type OpeningCandidateCounts } from '@/model/floorPlanImport'
 import { imageBackground } from '@/model/floorPlanPolarity'
 import { updateGeneratedDoor, validateFloorPlanImport } from '@/model/floorPlanReview'
+import { suggestItems, toggleSuggestion, turnSuggestion } from '@/model/floorPlanSuggestions'
 import { colorDistance, hexToRgb, MIN_CONTRAST, pickWallColor } from '@/model/floorPlanWallColor'
 import { activeLevel, useLayout } from '@/model/layoutStore'
 import { useReferencePlan, type ReferencePlan } from '@/model/referencePlan'
@@ -343,7 +344,8 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
       const input = readDetectionInput(plan)
       const { wallColor } = current().activeOptions ?? current().options
       const symbols = input && includeDoors ? doorSymbolReader(input, wallColor) : undefined
-      setPreview(buildFloorPlanImport(plan, rooms, mask, { doors: includeDoors, windows: includeWindows, narrowOpenings, adaptiveDoorWidths, cleanGeometry, strictOpenings, aboveStreet, symbols }))
+      const made = buildFloorPlanImport(plan, rooms, mask, { doors: includeDoors, windows: includeWindows, narrowOpenings, adaptiveDoorWidths, cleanGeometry, strictOpenings, aboveStreet, symbols })
+      setPreview({ ...made, suggestions: input ? suggestItems(plan, input, wallColor, made) : [] })
       setSelectedItemId(null)
       setPreviewOpen(true)
       openStep(sessionKey, 'review')
@@ -392,6 +394,12 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
     const result = updateGeneratedDoor(preview, selectedDoor.id, patch)
     setImportError(result.ok ? '' : result.reason)
     if (result.ok) setPreview(result.preview)
+  }
+
+  const toggleSuggested = (id: string) => {
+    const next = preview && toggleSuggestion(preview, id)
+    setImportError(next ? '' : t('There is not enough room for the stairs here.'))
+    if (next) setPreview(next)
   }
 
   const answerCard = (place: 'plan' | 'panel') => shownAnswer && <FloorPlanAreaAnswer place={place} answer={shownAnswer.answer} busy={detecting} minRoomArea={minRoomArea}
@@ -492,6 +500,8 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
         onCancelPreview={() => setPreview(null)}
         onSelectItem={setSelectedItemId}
         onEditDoor={editDoor}
+        onToggleSuggestion={toggleSuggested}
+        onTurnSuggestion={id => { if (preview) setPreview(turnSuggestion(preview, id)) }}
         onGenerate={generate}
       />}
     </>

@@ -2239,5 +2239,11 @@
  "{room}: press Enter to select it.": "{room}: naciśnij Enter, aby wybrać.",
  "No room here. Press Enter to see why.": "Tu nie ma pokoju. Naciśnij Enter, aby zobaczyć dlaczego.",
  "Move to the end and press Enter. Escape cancels.": "Przejdź do końca i naciśnij Enter. Escape anuluje.",
- "Move with the arrow keys and press Enter to start a line.": "Poruszaj się strzałkami i naciśnij Enter, aby zacząć linię."
+ "Move with the arrow keys and press Enter to start a line.": "Poruszaj się strzałkami i naciśnij Enter, aby zacząć linię.",
+ "Suggestions": "Sugestie",
+ "Found on the plan. They are only added when you choose them. The arrow points up the stairs.": "Znalezione na planie. Zostaną dodane tylko wtedy, gdy je wybierzesz. Strzałka wskazuje kierunek w górę schodów.",
+ "There is not enough room for the stairs here.": "Nie ma tu dość miejsca na schody.",
+ "Turn around": "Odwróć",
+ "Add to the floor": "Dodaj do piętra",
+ "Added to the floor": "Dodano do piętra"
 }

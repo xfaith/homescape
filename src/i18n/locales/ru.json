@@ -2239,5 +2239,11 @@
  "{room}: press Enter to select it.": "{room}: нажмите Enter, чтобы выбрать.",
  "No room here. Press Enter to see why.": "Здесь нет комнаты. Нажмите Enter, чтобы узнать почему.",
  "Move to the end and press Enter. Escape cancels.": "Перейдите к концу и нажмите Enter. Escape отменяет.",
- "Move with the arrow keys and press Enter to start a line.": "Перемещайтесь стрелками и нажмите Enter, чтобы начать линию."
+ "Move with the arrow keys and press Enter to start a line.": "Перемещайтесь стрелками и нажмите Enter, чтобы начать линию.",
+ "Suggestions": "Предложения",
+ "Found on the plan. They are only added when you choose them. The arrow points up the stairs.": "Найдено на плане. Добавляется, только если вы это выберете. Стрелка показывает направление вверх по лестнице.",
+ "There is not enough room for the stairs here.": "Здесь недостаточно места для лестницы.",
+ "Turn around": "Развернуть",
+ "Add to the floor": "Добавить на этаж",
+ "Added to the floor": "Добавлено на этаж"
 }

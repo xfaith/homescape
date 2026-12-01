@@ -2239,5 +2239,11 @@
  "{room}: press Enter to select it.": "{room}: druk op Enter om te selecteren.",
  "No room here. Press Enter to see why.": "Hier is geen kamer. Druk op Enter om te zien waarom.",
  "Move to the end and press Enter. Escape cancels.": "Ga naar het einde en druk op Enter. Escape annuleert.",
- "Move with the arrow keys and press Enter to start a line.": "Beweeg met de pijltoetsen en druk op Enter om een lijn te beginnen."
+ "Move with the arrow keys and press Enter to start a line.": "Beweeg met de pijltoetsen en druk op Enter om een lijn te beginnen.",
+ "Suggestions": "Suggesties",
+ "Found on the plan. They are only added when you choose them. The arrow points up the stairs.": "Gevonden op de plattegrond. Ze worden alleen toegevoegd als je ze kiest. De pijl wijst de trap op.",
+ "There is not enough room for the stairs here.": "Er is hier niet genoeg ruimte voor de trap.",
+ "Turn around": "Omdraaien",
+ "Add to the floor": "Aan de verdieping toevoegen",
+ "Added to the floor": "Aan de verdieping toegevoegd"
 }
