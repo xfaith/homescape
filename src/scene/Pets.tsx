@@ -6,7 +6,7 @@ import { play } from '@/audio/engine'
 import { passDoors } from './doorTraffic'
 import { useHa } from '@/ha/store'
 import { activeLevel, useLayout } from '@/model/layoutStore'
-import { isApartment } from '@/model/apartment'
+import { homePart, isApartment } from '@/model/apartment'
 import {
   ACTION_LABEL,
   buildPetGrid,
@@ -304,12 +304,15 @@ function reactSound(a: Agent, plan: ReactionPlan) {
 /** The pets on the active floor (in view mode). */
 export function Pets() {
   const mode = useLayout((s) => s.mode)
-  const level = useLayout((s) => activeLevel(s))
+  const active = useLayout((s) => activeLevel(s))
   const entities = useHa((s) => s.entities)
   const [hour, setHour] = useState<number | null>(null)
   // visitors are decoration: none in light mode or while the dashboard is open, and none at a flat (apartment mode: the
   // street is far below, nothing passes by outside)
   const flat = useLayout((s) => isApartment(s.layout))
+  // A flat's pets stay in the flat: its street rooms (gardens, sidewalks) are down on the street (model/apartment.ts); a
+  // pet placed there is drawn as its item, down there
+  const level = useMemo(() => (active && flat ? homePart(active) : active), [active, flat])
   const lite = useView((s) => s.lite)
   const dashboard = useView((s) => s.dashboard)
   // clock (for night mode and the feeder; every 15 s)

@@ -3,8 +3,9 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import { t } from '@/i18n'
 import { CATALOG, sizeOf } from '@/model/catalog'
-import { ceilingFit, isAperture, rectBounds, snap, wallRuns, wallSnap } from '@/model/geometry'
-import { activeLevel, useLayout } from '@/model/layoutStore'
+import { ceilingFit, isAperture, rectBounds, roomAt, snap, wallRuns, wallSnap } from '@/model/geometry'
+import { activeLevel, FLOOR_H, useLayout } from '@/model/layoutStore'
+import { dropFloors, isStreetRoom, streetFloors } from '@/model/apartment'
 import { presetRects, usePlacement, type RoomPreset } from '@/model/placement'
 import { findCameraMount } from '@/model/cameraMount'
 import { APPLIANCE_STACK, checkItem, FREE_SNAP, FREESTANDING, magnetRoom, overlapsRoom, snapsToWall, STACKABLE, surfaceAt, wallTop } from '@/model/rules'
@@ -20,23 +21,40 @@ import { OFF_VISUAL, type Visual } from './kit/visual'
  * the rules. Writes the result to usePlacement; dropping happens in usePlacementInput in App.
  */
 
-const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
+const UP = new THREE.Vector3(0, 1, 0)
+const plane = new THREE.Plane(UP, 0)
 const raycaster = new THREE.Raycaster()
 const ndc = new THREE.Vector2()
 const hit = new THREE.Vector3()
+const low = new THREE.Vector3()
 const OK = new THREE.Color(C.ok)
 const BAD = new THREE.Color(C.alarm)
 
 const GHOST_VISUAL: Visual = { ...OFF_VISUAL, bound: true, on: true, level: 0.8, state: 'on', domain: 'light' }
 
-/** Pointer point on the ground; null when the pointer is not over the canvas. */
-function floorPoint(camera: THREE.Camera, canvas: HTMLCanvasElement) {
+/** Pointer point on the floor at height y (a flat's street is lower); null when the pointer is not over the canvas. */
+function floorPoint(camera: THREE.Camera, canvas: HTMLCanvasElement, y = 0, out = hit) {
   const { screen, overCanvas } = usePlacement.getState()
   if (!screen || !overCanvas) return null
   const r = canvas.getBoundingClientRect()
   ndc.set(((screen.x - r.left) / r.width) * 2 - 1, -((screen.y - r.top) / r.height) * 2 + 1)
   raycaster.setFromCamera(ndc, camera)
-  return raycaster.ray.intersectPlane(plane, hit)
+  return raycaster.ray.intersectPlane(plane.set(UP, -y), out)
+}
+
+/**
+ * Pointer point for an item: in a flat (model/apartment.ts) the pointer points at the street where it is not over one of
+ * the flat's rooms at the flat's height (that floor hides the street behind it).
+ */
+function itemPoint(camera: THREE.Camera, canvas: HTMLCanvasElement) {
+  const s = useLayout.getState()
+  const level = activeLevel(s)
+  const p = floorPoint(camera, canvas)
+  const street = streetFloors(s.layout, level) * FLOOR_H
+  if (!p || !level || !street) return p
+  const room = roomAt(level.rooms, p.x, p.z)
+  if (room && !isStreetRoom(room)) return p
+  return floorPoint(camera, canvas, -street, low) ?? p
 }
 
 /** Replaces the ghost's materials with translucent copies. */
@@ -81,7 +99,7 @@ function ItemGhost({ kind, extra }: { kind: ItemKind; extra?: Partial<Item> }) {
     invalidate()
     const g = outer.current
     const level = activeLevel(useLayout.getState())
-    const p = floorPoint(camera, gl.domElement)
+    const p = itemPoint(camera, gl.domElement)
     if (!g || !level || !p) {
       if (g) g.visible = false
       usePlacement.getState().setResult(null)
@@ -125,7 +143,8 @@ function ItemGhost({ kind, extra }: { kind: ItemKind; extra?: Partial<Item> }) {
       g.scale.set(fit.len / 3, 1, fit.len2 / 3)
     } else g.scale.set(1, 1, 1)
     g.visible = true
-    g.position.set(x, 0, z)
+    // Drawn where the item will be: down on a flat's street when it lands there
+    g.position.set(x, -dropFloors(useLayout.getState().layout, level, { kind, x, z }) * FLOOR_H, z)
     g.rotation.y = rot
     inner.current?.position.set(0, (y ?? DEFAULT_Y[kind] ?? 0) + Math.sin(clock.elapsedTime * 5) * 0.015 + 0.02, 0)
     plate.current?.color.copy(chk.ok ? OK : BAD)
@@ -158,8 +177,11 @@ function RoomGhost({ preset }: { preset: RoomPreset }) {
 
   useFrame(({ camera, gl, invalidate }) => {
     invalidate()
-    const level = activeLevel(useLayout.getState())
-    const p = floorPoint(camera, gl.domElement)
+    const s = useLayout.getState()
+    const level = activeLevel(s)
+    // A garden, road or sidewalk goes onto a flat's street, down below (model/apartment.ts)
+    const y = -dropFloors(s.layout, level, preset) * FLOOR_H
+    const p = floorPoint(camera, gl.domElement, y)
     if (!g.current || !level || !p) {
       if (g.current) g.current.visible = false
       usePlacement.getState().setResult(null)
@@ -171,7 +193,7 @@ function RoomGhost({ preset }: { preset: RoomPreset }) {
     const placed = rects.map((r) => ({ ...r, x: r.x + o.x, z: r.z + o.z }))
     const ok = !overlapsRoom(placed, level.rooms)
     g.current.visible = true
-    g.current.position.set(o.x, 0, o.z)
+    g.current.position.set(o.x, y, o.z)
     for (const f of floors.current) f?.color.copy(ok ? OK : BAD)
     usePlacement.getState().setResult({ x: o.x, z: o.z, rot, ok, reason: ok ? undefined : t('Rooms cannot overlap') })
   })

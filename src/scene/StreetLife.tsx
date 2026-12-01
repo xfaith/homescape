@@ -7,7 +7,8 @@ import { play } from '@/audio/engine'
 import { stepAt } from '@/audio/floor'
 import { domainOf } from '@/ha/derive'
 import { useHa } from '@/ha/store'
-import { activeLevel, useLayout } from '@/model/layoutStore'
+import { activeLevel, FLOOR_H, useLayout } from '@/model/layoutStore'
+import { streetFloors, streetPart } from '@/model/apartment'
 import type { Activity } from '@/model/people'
 import type { Item, Level } from '@/model/types'
 import { type StreetKinds, useView } from './camera'
@@ -240,7 +241,10 @@ export function StreetLife() {
   const show = kinds.cars || kinds.walkers || kinds.kids
   const lite = useView((s) => s.lite)
   const mode = useLayout((s) => s.mode)
-  const level = useLayout((s) => activeLevel(s))
+  const active = useLayout((s) => activeLevel(s))
+  // A flat's street is that far below it (model/apartment.ts): only its rooms and what stands on them, drawn down there
+  const street = useLayout((s) => streetFloors(s.layout, activeLevel(s)) * FLOOR_H)
+  const level = useMemo(() => (active && street ? streetPart(active) : active), [active, street])
   const night = useNight()
   const weather = useHa((s) => Object.values(s.entities).find((e) => domainOf(e.entity_id) === 'weather')?.state)
   const rain = Boolean(weather && /rain|pouring|lightning|hail|snow/.test(weather))
@@ -259,7 +263,11 @@ export function StreetLife() {
     streetDebug.force = () => false
   }, [visible])
   if (!visible || !level || !net) return null
-  return <Street key={net.key} level={level} net={net} night={night} rain={rain} kinds={kinds} />
+  return (
+    <group position-y={-street}>
+      <Street key={net.key} level={level} net={net} night={night} rain={rain} kinds={kinds} />
+    </group>
+  )
 }
 
 function Street({ level, net, night, rain, kinds }: { level: Level; net: StreetNet; night: boolean; rain: boolean; kinds: StreetKinds }) {

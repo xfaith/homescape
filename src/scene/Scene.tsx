@@ -7,7 +7,7 @@ import { useHa } from '@/ha/store'
 import { activeLevel, FLOOR_H, useLayout } from '@/model/layoutStore'
 import { usePlacement } from '@/model/placement'
 import type { HassEntity } from '@/ha/types'
-import type { Item, Level } from '@/model/types'
+import type { Item, Level, Room } from '@/model/types'
 import { rectsOf } from '@/model/geometry'
 import { setGridHoles } from '@/model/pets'
 import { stairwellsOf } from '@/model/stairwell'
@@ -15,7 +15,7 @@ import { cameraApi, FOV, useView } from './camera'
 import { CameraRig } from './CameraRig'
 import { Ground, RoomHandles } from './EditLayer'
 import { ApartmentFacade } from './Apartment'
-import { isApartment, streetFloors } from '@/model/apartment'
+import { dropFloors, isApartment, isStreetRoom, streetFloors } from '@/model/apartment'
 import { HomeFlight } from './HomeFlight'
 import { QuickAnchor } from './QuickAnchor'
 import { ItemNode } from './ItemNode'
@@ -484,13 +484,15 @@ function SunDisc({ dir, at, warmth }: { dir: [number, number, number]; at: { x: 
 /** Computes the room lights from the lamps that are on (when the plan, HA state or day/night changes); daylight too in walk mode. */
 function RoomLightSync({ night, real }: { night: boolean; real: RealSun | null }) {
   const level = useLayout((s) => activeLevel(s))
+  // A flat's street lamps and garden lights are down on the street (model/apartment.ts)
+  const street = useLayout((s) => streetFloors(s.layout, activeLevel(s)) * FLOOR_H)
   const entities = useHa((s) => s.entities)
   const invalidate = useThree((s) => s.invalidate)
   useEffect(() => {
     const sky = real && !night ? { level: real.level, sun: real.dir, strength: real.strength } : undefined
-    setRoomLights(level ? computeRoomLights(level, entities, night, sky) : [])
+    setRoomLights(level ? computeRoomLights(level, entities, night, sky, street) : [])
     invalidate()
-  }, [level, entities, night, real, invalidate])
+  }, [level, entities, night, real, street, invalidate])
   return null
 }
 
@@ -507,6 +509,9 @@ const relatedOf = (it: Item, entities: Record<string, HassEntity>) =>
  * flag: a floor change (on the stairs in walk mode) rebuilds nothing, only the group heights and the flag change (drawing
  * lower floors with separate components rebuilt hundreds of items on every switch and froze walk mode). The active floor's
  * group is named `level-active` (aiming in walk mode only looks at it).
+ * A flat's street (model/apartment.ts > dropFloors): street rooms sit in the `street` group at street level, items standing
+ * on them are lowered by their own `drop` (an item dragged off the street is not remounted, which would end the drag). In a
+ * house the drop is 0, so switching House / Apartment or the building floor only moves them.
  */
 function Levels({ night }: { night: boolean }) {
   const layout = useLayout((s) => s.layout)
@@ -524,11 +529,14 @@ function Levels({ night }: { night: boolean }) {
     <>
       {shown.map((l) => {
         const active = l.id === level.id
+        const street = streetFloors(layout, l) * FLOOR_H
+        const room = (r: Room) => <RoomMesh key={r.id} room={r} rooms={l.rooms} level={active ? undefined : l} still={!active} drop={dropFloors(layout, l, r) * FLOOR_H} />
         return (
           <group key={l.id} name={active ? ACTIVE_LEVEL : undefined} position-y={((l.elevation ?? 0) - e0) * FLOOR_H}>
-            {l.rooms.map((r) => (
-              <RoomMesh key={r.id} room={r} rooms={l.rooms} level={active ? undefined : l} still={!active} />
-            ))}
+            {l.rooms.filter((r) => !isStreetRoom(r)).map(room)}
+            <group name="street" position-y={-street}>
+              {l.rooms.filter(isStreetRoom).map(room)}
+            </group>
             {l.items.map((it) => (
               <ItemNode
                 key={it.id}
@@ -538,6 +546,7 @@ function Levels({ night }: { night: boolean }) {
                 night={night}
                 levelId={l.id}
                 still={!active}
+                drop={street && dropFloors(layout, l, it) * FLOOR_H}
               />
             ))}
           </group>

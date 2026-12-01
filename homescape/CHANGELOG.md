@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0
+
+- **Garden lights** ([#17](https://github.com/muratozturkdev/homescape/pull/17)): mushroom, contemporary LED, tiered and
+  pagoda models, an adjustable fixture height and width, six colors, a spotlight tilt and a power source. A solar light
+  with no entity turns on by itself at night.
+- **Outdoor wall lights** ([#16](https://github.com/muratozturkdev/homescape/pull/16)): traditional, modern and
+  farmhouse lanterns, a gooseneck, an up/down sconce and a bulkhead, with a fixture color. They also hang on the outside
+  of a house wall with no garden in front and light the outside around them.
+- **Camera mounts** ([#14](https://github.com/muratozturkdev/homescape/pull/14)): a camera goes on a tree trunk, a fence
+  or a gate post as well as a house wall, and follows its support when it moves.
+- **Utility light** ([#13](https://github.com/muratozturkdev/homescape/pull/13)): a ceiling tube light for garages and
+  workshops, fluorescent or LED, with an adjustable length and an optional diffuser cover.
+- **Rowing machine** ([#11](https://github.com/muratozturkdev/homescape/pull/11)) for the home gym.
+- **Tree height** ([#12](https://github.com/muratozturkdev/homescape/pull/12)): 0.8 to 8 m for every tree.
+- **Openings in half walls** ([#15](https://github.com/muratozturkdev/homescape/pull/15)): a doorless opening can go
+  into a half-height wall.
+- **Apartment mode**: the plan's gardens, roads, sidewalks and parking, and what stands on them, are drawn down on the
+  street below the flat. Balconies and terraces stay with the flat and get a railing toward the street.
+
 ## 0.4.0
 
 - **Kitchen island** ([#9](https://github.com/muratozturkdev/homescape/pull/9)): 1.2 to 3.6 m long, with a seating

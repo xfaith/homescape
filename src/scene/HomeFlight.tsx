@@ -3,6 +3,7 @@ import type CameraControlsImpl from 'camera-controls'
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { bounds } from '@/model/geometry'
+import { buildingBase } from '@/model/apartment'
 import { activeHomeId, activeLevel, FLOOR_H, useLayout } from '@/model/layoutStore'
 import type { Layout } from '@/model/types'
 import { registerHomeFlight, type FlightRequest } from '@/ui/homeSwitch'
@@ -75,14 +76,17 @@ const mat = new THREE.Matrix4()
 const v0 = new THREE.Vector3()
 const v1 = new THREE.Vector3()
 
-/** Box the home takes in the scene: rooms of all floors, from the top floor up to the roof; with a margin for shadows and eaves */
+/**
+ * Box the home takes in the scene: rooms of all floors, from the top floor up to the roof; with a margin for shadows and
+ * eaves. A flat reaches down to its street (the facade, gardens and street items: model/apartment.ts).
+ */
 function homeBox(layout: Layout | null, out: THREE.Box3) {
   const levels = layout?.levels ?? []
   const b = bounds(levels.flatMap((l) => l.rooms))
   const elev = Math.max(0, ...levels.map((l) => l.elevation ?? 0))
   const top = (elev + 1) * FLOOR_H + 4
   const pad = 2 + top * 0.3
-  return out.set(v0.set(b.minX - pad, -elev * FLOOR_H - 0.5, b.minZ - pad), v1.set(b.maxX + pad, top, b.maxZ + pad))
+  return out.set(v0.set(b.minX - pad, -(elev + buildingBase(layout)) * FLOOR_H - 0.5, b.minZ - pad), v1.set(b.maxX + pad, top, b.maxZ + pad))
 }
 
 /** Whether the camera sees the box in this pose (without focus offset) */

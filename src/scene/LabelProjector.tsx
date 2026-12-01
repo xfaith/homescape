@@ -3,35 +3,40 @@ import { useMemo } from 'react'
 import * as THREE from 'three'
 import { labelYOf } from '@/model/catalog'
 import { labelPoint, rectBounds } from '@/model/geometry'
-import { activeLevel, useLayout } from '@/model/layoutStore'
+import { activeLevel, FLOOR_H, useLayout } from '@/model/layoutStore'
+import { dropFloors } from '@/model/apartment'
 import { presetRects, usePlacement } from '@/model/placement'
 import { DEFAULT_Y } from './kit/registry'
 import { labelEntries } from './labels'
 
-/** Label id → 3D point; read from the current plan every frame (the label follows a moved room or item). */
+/**
+ * Label id → 3D point; read from the current plan every frame (the label follows a moved room or item). On a flat's street
+ * the point is as far down as the room or item is drawn (model/apartment.ts > dropFloors).
+ */
 function anchorFor(id: string, out: THREE.Vector3) {
+  const s = useLayout.getState()
+  const level = activeLevel(s)
+  const drop = (what: Parameters<typeof dropFloors>[2]) => dropFloors(s.layout, level, what) * FLOOR_H
   if (id === 'ghost') {
     const { target, result } = usePlacement.getState()
     if (!target || !result) return false
     if (target.type === 'room') {
       const b = rectBounds(presetRects(target.preset, result.rot))
-      out.set(result.x + b.maxX / 2, 0.8, result.z + b.maxZ / 2)
+      out.set(result.x + b.maxX / 2, 0.8 - drop(target.preset), result.z + b.maxZ / 2)
     }
     else {
       const base = DEFAULT_Y[target.kind] ?? 0
       const ly = labelYOf(target.kind, target.extra?.len)
-      out.set(result.x, result.y != null ? result.y + ly - base : ly, result.z)
+      out.set(result.x, (result.y != null ? result.y + ly - base : ly) - drop({ kind: target.kind, x: result.x, z: result.z }), result.z)
     }
     return true
   }
-  const s = useLayout.getState()
-  const level = activeLevel(s)
   if (!level) return false
   if (id.startsWith('room-')) {
     const r = level.rooms.find((x) => `room-${x.id}` === id)
     if (!r) return false
     const lp = labelPoint(r)
-    out.set(lp.x, 0.15, lp.z)
+    out.set(lp.x, 0.15 - drop(r), lp.z)
     return true
   }
   if (id === 'selected-item' && s.selection?.type === 'item') {
@@ -41,7 +46,7 @@ function anchorFor(id: string, out: THREE.Vector3) {
     // labelY in the catalog is relative to the default height; shift it when the item is raised (e.g. on a table).
     const base = DEFAULT_Y[it.kind] ?? 0
     const ly = labelYOf(it.kind, it.len)
-    out.set(it.x, it.y != null ? it.y + ly - base : ly, it.z)
+    out.set(it.x, (it.y != null ? it.y + ly - base : ly) - drop(it), it.z)
     return true
   }
   return false

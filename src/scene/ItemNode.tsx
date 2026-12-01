@@ -28,7 +28,8 @@ import { ItemSelection } from './Selection'
 import { OFF_VISUAL, type Visual } from './kit/visual'
 import { binsDebug, useBinOpen, useBins } from './bins'
 
-const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
+const UP = new THREE.Vector3(0, 1, 0)
+const plane = new THREE.Plane(UP, 0)
 /** Cabinets whose drawer slides out when opened (the others swing a door) */
 const DRAWER_KINDS: Item['kind'][] = ['dresser', 'drawerUnit', 'nightstand']
 const hit = new THREE.Vector3()
@@ -46,6 +47,8 @@ interface Props {
    */
   levelId?: string
   still?: boolean
+  /** How far below its floor it is drawn (m): an item on a flat's street (model/apartment.ts > dropFloors); 0 otherwise */
+  drop?: number
 }
 
 const busy = () => Boolean(usePlacement.getState().target) || cameraKey()
@@ -56,12 +59,12 @@ const busy = () => Boolean(usePlacement.getState().target) || cameraKey()
  * or its extra entities change.
  */
 export const ItemNode = memo(ItemNodeImpl, (a, b) => {
-  if (a.item !== b.item || a.entity !== b.entity || a.night !== b.night || a.still !== b.still || a.levelId !== b.levelId) return false
+  if (a.item !== b.item || a.entity !== b.entity || a.night !== b.night || a.still !== b.still || a.levelId !== b.levelId || a.drop !== b.drop) return false
   if (a.related === b.related) return true
   return a.related.length === b.related.length && a.related.every((e, i) => e === b.related[i])
 })
 
-function ItemNodeImpl({ item, entity, related, night, levelId, still = false }: Props) {
+function ItemNodeImpl({ item, entity, related, night, levelId, still = false, drop = 0 }: Props) {
   const Comp = KIT[item.kind]
   // The item's floor (the active floor when not given)
   const lvOf = (s: Parameters<typeof activeLevel>[0]) => (levelId ? s.layout?.levels.find((l) => l.id === levelId) : activeLevel(s))
@@ -114,7 +117,8 @@ function ItemNodeImpl({ item, entity, related, night, levelId, still = false }: 
       if (quickObjects.get(item.id) === o) quickObjects.delete(item.id)
     }
   }, [item.id, still, interactive])
-  const drag = useRef<{ ox: number; oz: number; sx: number; sy: number; started: boolean } | null>(null)
+  // py: height of the drag plane, the floor it stood on when grabbed (a street item is dragged on the street)
+  const drag = useRef<{ ox: number; oz: number; sx: number; sy: number; started: boolean; py: number } | null>(null)
   // Cabinets and drawers (model/containers.ts): whether the cabinet itself is open and which compartments hold items; if
   // the item is inside a cabinet, which one (keeps the cabinet open on hover; in a drawer it slides out with the drawer)
   const opens = OPENS(item.kind)
@@ -202,16 +206,16 @@ function ItemNodeImpl({ item, entity, related, night, levelId, still = false }: 
     if (item.kind === 'camera' && item.mountTargetId && (item.mountSurface ?? 'wall') !== 'wall') return
     const s = useLayout.getState()
     if (s.mode !== 'edit' || s.tool !== 'select' || e.button !== 0 || busy()) return
-    if (!e.ray.intersectPlane(plane, hit)) return
+    if (!e.ray.intersectPlane(plane.set(UP, drop), hit)) return
     e.stopPropagation()
-    drag.current = { ox: item.x - hit.x, oz: item.z - hit.z, sx: e.nativeEvent.clientX, sy: e.nativeEvent.clientY, started: false }
+    drag.current = { ox: item.x - hit.x, oz: item.z - hit.z, sx: e.nativeEvent.clientX, sy: e.nativeEvent.clientY, started: false, py: -drop }
     ;(e.target as unknown as Element).setPointerCapture(e.pointerId)
     cameraApi.setEnabled(false)
   }
 
   const onMove = (e: ThreeEvent<PointerEvent>) => {
     const d = drag.current
-    if (!d || !e.ray.intersectPlane(plane, hit)) return
+    if (!d || !e.ray.intersectPlane(plane.set(UP, -d.py), hit)) return
     if (!d.started) {
       if (Math.hypot(e.nativeEvent.clientX - d.sx, e.nativeEvent.clientY - d.sy) < DRAG_PX) return
       d.started = true
@@ -270,7 +274,7 @@ function ItemNodeImpl({ item, entity, related, night, levelId, still = false }: 
   }
 
   return (
-    <group ref={outer} position={[item.x, 0, item.z]} rotation-y={item.rot}>
+    <group ref={outer} position={[item.x, -drop, item.z]} rotation-y={item.rot}>
       <group
         ref={inner}
         position={[0, y, 0]}
@@ -328,7 +332,7 @@ function ItemNodeImpl({ item, entity, related, night, levelId, still = false }: 
         onDoubleClick={still ? undefined : (e) => {
           if (!interactive || busy()) return
           e.stopPropagation()
-          cameraApi.focusPoint(item.x, Math.min(1.2, y + 0.5), item.z)
+          cameraApi.focusPoint(item.x, Math.min(1.2, y + 0.5) - drop, item.z)
         }}
         onPointerOver={still ? undefined : (e) => {
           e.stopPropagation()

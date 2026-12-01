@@ -6,6 +6,7 @@ import { BEAM, gardenLightDimensions, gardenLightScale, isSlidingDoor, isWallOpe
 import { apertureOf, doorSides, isOutdoor, rectsOf, roomAt, WALL_H, WALL_T } from '@/model/geometry'
 import type { Item, ItemKind, Level, Rect, Room } from '@/model/types'
 import { openNeighbors } from '@/model/walls'
+import { isStreetRoom, onStreet } from '@/model/apartment'
 import { STREET_LAMP_AUTO } from './kit/palette'
 import { DEFAULT_Y } from './kit/registry'
 
@@ -383,14 +384,15 @@ function daylightLights(level: Level, entities: Record<string, HassEntity>, sky:
  * walls. The intersection of the open areas with the range square is merged into the largest rectangles on a small grid
  * (the shader takes HS_RECTS rectangles per light; the largest ones).
  */
-function outdoorRegion(level: Level, cx: number, cz: number, range: number, open = false): Rect[] {
+function outdoorRegion(level: Level, cx: number, cz: number, range: number, open = false, street?: boolean): Rect[] {
   const x0 = cx - range
   const x1 = cx + range
   const z0 = cz - range
   const z1 = cz + range
   // open: everything around that is not indoors (the light of a wall light outside the house, with no garden under it)
   const parts = level.rooms
-    .filter((r) => (open ? !isOutdoor(r) : isOutdoor(r)))
+    // street: in a flat only the street (a street lamp) or only the flat's balconies and terraces (a balcony lamp) count
+    .filter((r) => (open ? !isOutdoor(r) : isOutdoor(r) && (street == null || isStreetRoom(r) === street)))
     .flatMap(rectsOf)
     .map((q) => ({ a: Math.max(q.x, x0), b: Math.min(q.x + q.w, x1), c: Math.max(q.z, z0), d: Math.min(q.z + q.d, z1) }))
     .filter((q) => q.b - q.a > 0.05 && q.d - q.c > 0.05)
@@ -423,10 +425,13 @@ function outdoorRegion(level: Level, cx: number, cz: number, range: number, open
 
 /**
  * Room light list from the plan's lamps that are on (the HS_MAX brightest). With sky (walk mode, daytime) windows and open
- * exterior doors give daylight.
+ * exterior doors give daylight. street: how far below the level its street is drawn (m; a flat, model/apartment.ts): lamps
+ * standing on the street (onStreet) shine from down there, on the street only, with their height range lowered too.
  */
-export function computeRoomLights(level: Level, entities: Record<string, HassEntity>, night: boolean, sky?: SkyLight): RoomLight[] {
-  const out: (RoomLight & { power: number })[] = []
+export function computeRoomLights(level: Level, entities: Record<string, HassEntity>, night: boolean, sky?: SkyLight, street = 0): RoomLight[] {
+  // drop: how far below the level the light is (m)
+  const out: (RoomLight & { power: number; drop?: number })[] = []
+  const dropOf = (it: Item) => (street && onStreet(level.rooms, it) ? street : 0)
   const f = night ? 1 : sky ? FPS_DAY_FACTOR : DAY_FACTOR
   const place = (it: Item, at: [number, number, number]): [number, number, number] => {
     const c = Math.cos(it.rot)
@@ -453,6 +458,7 @@ export function computeRoomLights(level: Level, entities: Record<string, HassEnt
   }
   const push = (it: Item, at: [number, number, number], range: number | 'room', power: number, type: 0 | 1 | 2 | 3, color: THREE.Color, half = 0) => {
     const pos = place(it, at)
+    const drop = dropOf(it)
     // A line light runs along the item's local x axis; for a spot the cone edges (beam angle)
     const axis: [number, number, number, number] | undefined = type === 3 ? [Math.cos(it.rot), 0, -Math.sin(it.rot), half] : type === 1 ? spotCone(it.beam) : undefined
     const room = roomOf(type === 2 ? it.x : pos[0], type === 2 ? it.z : pos[2])
@@ -467,10 +473,11 @@ export function computeRoomLights(level: Level, entities: Record<string, HassEnt
       // A wall light on the outside of a house wall with no garden under it lights what is around, never the house
       rects = outdoorRegion(level, pos[0], pos[2], r, true)
       if (!rects.length) return
-    } else if (base && isOutdoor(base)) rects = outdoorRegion(level, pos[0], pos[2], r)
+    } else if (base && isOutdoor(base)) rects = outdoorRegion(level, pos[0], pos[2], r, false, street ? drop > 0 : undefined)
     // The item's light intensity factor (Item.intensity, 10%-300% on the card)
     const p = power * (it.intensity ?? 1)
-    out.push({ pos, range: r, type, rects, axis, color: color.clone().multiplyScalar(p * f), power: p * color.r + p * color.g + p * color.b })
+    pos[1] -= drop
+    out.push({ pos, range: r, type, rects, axis, color: color.clone().multiplyScalar(p * f), power: p * color.r + p * color.g + p * color.b, drop })
   }
 
   for (const it of level.items) {
@@ -559,7 +566,7 @@ export function computeRoomLights(level: Level, entities: Record<string, HassEnt
   }
   // Through open interior doors into the next room: same source, the neighbor's rectangles, the door opening. Lights from
   // the same room through the same door are merged into one (three hallway spots pass the door as one light): the list stays short.
-  const spills = new Map<string, RoomLight & { power: number }>()
+  const spills = new Map<string, RoomLight & { power: number; drop?: number }>()
   const doors = level.items.filter((d) => d.kind === 'door')
   for (const l of out) {
     if (!l.rects.length) continue
@@ -571,9 +578,11 @@ export function computeRoomLights(level: Level, entities: Record<string, HassEnt
       const other = sides.front.id === home.id ? sides.back : sides.back.id === home.id ? sides.front : null
       const a = apertureOf(d)
       if (!other || !a || !doorOpen(d, entities)) continue
+      // In a flat the street is far below: no light between it and the flat through a door
+      if (street && ((l.drop ?? 0) > 0) !== isStreetRoom(other)) continue
       // A ceiling strip (room sized) passes the door like a point light from the room's ceiling.
       const fill = l.type === 2
-      const s: RoomLight & { power: number } = {
+      const s: RoomLight & { power: number; drop?: number } = {
         ...l,
         type: fill || l.type === 3 ? 0 : l.type,
         // a spot passes the door with its own cone too
@@ -610,23 +619,27 @@ export function computeRoomLights(level: Level, entities: Record<string, HassEnt
    */
   // Alarm triggered (a visible alarm all over the house): a room sized red light in every room, first in the list (lamps
   // and spill take the remaining slots). The pulse is in AlarmFlash (pulseAlarmLights).
-  const alarm: RoomLight[] = alarmTriggered(entities)
+  const alarm: (RoomLight & { drop?: number })[] = alarmTriggered(entities)
     ? level.rooms.slice(0, HS_MAX).map((room) => {
         const rects = rectsOf(room)
         const c = rects.reduce((a, q) => [a[0] + q.x + q.w / 2, a[1] + q.z + q.d / 2], [0, 0]).map((v) => v / rects.length)
-        return { pos: [c[0], 2.4, c[1]] as [number, number, number], range: 99, type: 2 as const, rects, color: new THREE.Color(ALARM_RED).multiplyScalar(2.2), alarm: true }
+        const drop = street && isStreetRoom(room) ? street : 0
+        return { pos: [c[0], 2.4 - drop, c[1]] as [number, number, number], range: 99, type: 2 as const, rects, color: new THREE.Color(ALARM_RED).multiplyScalar(2.2), alarm: true, drop }
       })
     : []
   const own = out.sort((a, b) => b.power - a.power).slice(0, HS_MAX - alarm.length)
   // Daylight after the lamps, before door spill
   const day = (sky && !night && sky.level > 0.01 ? daylightLights(level, entities, sky) : []).sort((a, b) => b.power - a.power).slice(0, HS_MAX - alarm.length - own.length)
   const through = [...spills.values()].sort((a, b) => b.power - a.power).slice(0, HS_MAX - alarm.length - own.length - day.length)
-  // Indoor light stays within its floor; outdoor light (street lamp, garden) is unlimited upwards (it falls on the roof)
-  const all = [...alarm, ...own, ...day, ...through]
+  // Indoor light stays within its floor; outdoor light (street lamp, garden) is unlimited upwards (it falls on the roof). On
+  // a flat's street the range is that far lower.
+  const all: (RoomLight & { drop?: number })[] = [...alarm, ...own, ...day, ...through]
   for (const l of all) {
     const r = roomOf(l.pos[0], l.pos[2])
     const indoor = l.type === 4 || l.alarm || (r ? !isOutdoor(r) : false)
-    l.y = indoor ? [-0.05, WALL_H + 0.05] : [-0.6, 1e5]
+    const d = l.drop ?? 0
+    l.y = indoor ? [-0.05 - d, WALL_H + 0.05 - d] : [-0.6 - d, 1e5]
+    delete l.drop
   }
   return all
 }

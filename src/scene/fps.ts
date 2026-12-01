@@ -3,6 +3,7 @@ import { APERTURE_INSET, besideDoor, frontDoor, inRoom, isOutdoor, rectsOf, runO
 import { stairsHeightLocal, stairsSegments } from '@/model/stairs'
 import { footprints, layerOf, type Box2 } from '@/model/rules'
 import type { Item, Level } from '@/model/types'
+import { homePart } from '@/model/apartment'
 
 /*
  * First person walk mode: walk through the home at eye level and control everything, like in a game. Pure helpers:
@@ -40,7 +41,9 @@ const WALKABLE: string[] = ['rug', 'doormat', 'stairs', 'robotVacuum', 'lawnMowe
  * Collision geometry of a floor: walls of indoor rooms (door openings are gaps), balcony and terrace railings, footprints
  * of large floor items. The garden edge is open.
  */
-export function buildColliders(level: Level, rails: { a: { x: number; z: number }; b: { x: number; z: number } }[] = [], closed = false): { segs: Seg[]; boxes: Box2[] } {
+export function buildColliders(floor: Level, rails: { a: { x: number; z: number }; b: { x: number; z: number } }[] = [], closed = false): { segs: Seg[]; boxes: Box2[] } {
+  // A flat's street rooms are far below (model/apartment.ts): walls and railings toward them are shut like toward open space
+  const level = closed ? homePart(floor) : floor
   // Railings around the stairwell on the upper floor (model/stairwell.ts): you cannot fall in from the side, you go down at the arrival end
   const segs: Seg[] = rails.map(({ a, b }) => ({ x1: a.x, z1: a.z, x2: b.x, z2: b.z, half: 0.05 }))
   for (const room of level.rooms) {

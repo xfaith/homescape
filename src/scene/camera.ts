@@ -388,9 +388,9 @@ export const cameraApi = {
 
   /**
    * Framing: target, camera position (before the focal offset) and focal offset. `frame` applies it; the flight between
-   * homes (scene/HomeFlight.tsx) uses it as the arrival framing.
+   * homes (scene/HomeFlight.tsx) uses it as the arrival framing. y: height of the floor framed (a flat's street is lower).
    */
-  framePose: (rooms: Room[], pad = 0) => {
+  framePose: (rooms: Room[], pad = 0, y = 0) => {
     const b = bounds(rooms)
     const bb = { minX: b.minX - pad, maxX: b.maxX + pad, minZ: b.minZ - pad, maxZ: b.maxZ + pad }
     const plan = useView.getState().plan
@@ -398,13 +398,13 @@ export const cameraApi = {
     const cx = (bb.minX + bb.maxX) / 2
     const cz = (bb.minZ + bb.maxZ) / 2
     const len = Math.hypot(...DIR)
-    const position: [number, number, number] = plan ? [cx, d, cz + 0.001] : [cx + (DIR[0] / len) * d, (DIR[1] / len) * d, cz + (DIR[2] / len) * d]
-    return { target: [cx, 0, cz] as [number, number, number], position, focal: panelOffset(d) }
+    const position: [number, number, number] = plan ? [cx, y + d, cz + 0.001] : [cx + (DIR[0] / len) * d, y + (DIR[1] / len) * d, cz + (DIR[2] / len) * d]
+    return { target: [cx, y, cz] as [number, number, number], position, focal: panelOffset(d) }
   },
   /** Fits the given rooms (or the whole home) into the area not covered by the cards. */
-  frame: (rooms: Room[], pad = 0) => {
+  frame: (rooms: Room[], pad = 0, y = 0) => {
     if (!controls) return
-    const f = cameraApi.framePose(rooms, pad)
+    const f = cameraApi.framePose(rooms, pad, y)
     controls.setLookAt(...f.position, ...f.target, true)
     controls.setFocalOffset(...f.focal, true)
   },

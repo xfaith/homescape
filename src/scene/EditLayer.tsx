@@ -5,7 +5,8 @@ import * as THREE from 'three'
 import { useHa } from '@/ha/store'
 import { t } from '@/i18n'
 import { rectsOf, snap } from '@/model/geometry'
-import { activeLevel, useLayout } from '@/model/layoutStore'
+import { activeLevel, FLOOR_H, useLayout } from '@/model/layoutStore'
+import { dropFloors } from '@/model/apartment'
 import { usePlacement } from '@/model/placement'
 import { magnetEdge, overlapsRoom } from '@/model/rules'
 import type { Rect, Room } from '@/model/types'
@@ -24,7 +25,10 @@ import { weatherLight } from './weatherState'
  * - While placing (build bar) the ground does nothing; Ghost and usePlacementInput do the work.
  */
 
-const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
+const UP = new THREE.Vector3(0, 1, 0)
+const plane = new THREE.Plane(UP, 0)
+// Resize handles: at the floor the room is drawn on (lower on a flat's street)
+const edgePlane = new THREE.Plane(UP, 0)
 const hit = new THREE.Vector3()
 const MIN = 1
 /** Minimum part size (smaller than a room, for narrow parts such as a hallway arm) */
@@ -191,19 +195,19 @@ export function Ground({ night, y = 0 }: { night: boolean; y?: number }) {
 
 type Edge = 'left' | 'right' | 'back' | 'front'
 
-/** Edge handle of a part (part = -1 for the main rectangle). */
-function Handle({ room, part, edge }: { room: Room; part: number; edge: Edge }) {
+/** Edge handle of a part (part = -1 for the main rectangle). drop: how far below the floor the room is drawn (a flat's street) */
+function Handle({ room, part, edge, drop }: { room: Room; part: number; edge: Edge; drop: number }) {
   const [hover, setHover] = useState(false)
   const dragging = useRef<{ blocked: boolean } | null>(null)
   const rect = part < 0 ? room : room.parts![part]
   const pos: [number, number, number] =
     edge === 'left'
-      ? [rect.x, 0.2, rect.z + rect.d / 2]
+      ? [rect.x, 0.2 - drop, rect.z + rect.d / 2]
       : edge === 'right'
-        ? [rect.x + rect.w, 0.2, rect.z + rect.d / 2]
+        ? [rect.x + rect.w, 0.2 - drop, rect.z + rect.d / 2]
         : edge === 'back'
-          ? [rect.x + rect.w / 2, 0.2, rect.z]
-          : [rect.x + rect.w / 2, 0.2, rect.z + rect.d]
+          ? [rect.x + rect.w / 2, 0.2 - drop, rect.z]
+          : [rect.x + rect.w / 2, 0.2 - drop, rect.z + rect.d]
   const horizontal = edge === 'back' || edge === 'front'
 
   return (
@@ -227,7 +231,7 @@ function Handle({ room, part, edge }: { room: Room; part: number; edge: Edge }) 
         cameraApi.setEnabled(false)
       }}
       onPointerMove={(e) => {
-        if (!dragging.current || !e.ray.intersectPlane(plane, hit)) return
+        if (!dragging.current || !e.ray.intersectPlane(edgePlane.set(UP, drop), hit)) return
         const level = activeLevel(useLayout.getState())
         const room0 = level?.rooms.find((x) => x.id === room.id)
         const r = part < 0 ? room0 : room0?.parts?.[part]
@@ -269,13 +273,14 @@ export function RoomHandles() {
     const id = s.selection.id
     return activeLevel(s)?.rooms.find((r) => r.id === id) ?? null
   })
+  const drop = useLayout((s) => (room ? dropFloors(s.layout, activeLevel(s), room) * FLOOR_H : 0))
   if (!room) return null
   // Four edge handles for the main rectangle and for every extra part.
   const parts = [-1, ...(room.parts ?? []).map((_, i) => i)]
   return (
     <group>
       {parts.flatMap((part) =>
-        (['left', 'right', 'back', 'front'] as Edge[]).map((e) => <Handle key={`${part}-${e}`} room={room} part={part} edge={e} />),
+        (['left', 'right', 'back', 'front'] as Edge[]).map((e) => <Handle key={`${part}-${e}`} room={room} part={part} edge={e} drop={drop} />),
       )}
     </group>
   )

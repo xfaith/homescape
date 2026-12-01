@@ -8,7 +8,8 @@ import { t } from '@/i18n'
 import { activeLevel, FLOOR_H, useLayout } from '@/model/layoutStore'
 import { usePlacement } from '@/model/placement'
 import { magnetRoom, overlapsRoom } from '@/model/rules'
-import type { FloorMaterial, Level, Rect, Room } from '@/model/types'
+import type { FloorMaterial, Layout, Level, Rect, Room } from '@/model/types'
+import { isApartment, isStreetRoom } from '@/model/apartment'
 import { cameraApi, cameraKey, DRAG_PX, roofView, useView } from './camera'
 import { markShadows } from './frame'
 import { useAmbient } from './kit/effects'
@@ -28,7 +29,8 @@ import { ceilingHoles, railEdges, stairwellsOf, subtractRects, type Stairwell } 
 const unitBox = new THREE.BoxGeometry(1, 1, 1)
 const NORMAL: Record<Side, [number, number]> = { back: [0, -1], front: [0, 1], left: [-1, 0], right: [1, 0] }
 const OUT: Record<Side, number> = { back: -1, front: 1, left: -1, right: 1 }
-const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
+const UP = new THREE.Vector3(0, 1, 0)
+const plane = new THREE.Plane(UP, 0)
 const hit = new THREE.Vector3()
 
 /** Wall piece: [a0, a1] along the wall, [y0, y1] in height (between, below and above the openings). */
@@ -419,11 +421,15 @@ function Floor({ rect, full, floor, index, handlers, still, flow, road }: { rect
   )
 }
 
+/** Rooms a room's walls and railings are worked out against: a flat's balcony or terrace ends at the street rooms, far below */
+const wallNeighbors = (l: Level, me: Room, layout: Layout | null) =>
+  (me.type === 'balcony' || me.type === 'terrace') && isApartment(layout) ? l.rooms.filter((r) => !isStreetRoom(r)) : l.rooms
+
 /**
  * With level the room is drawn statically (floors below the active floor, Scene > LowerLevels): that floor's walls, no
- * selection and no clicks.
+ * selection and no clicks. drop: how far below its floor it is drawn (a flat's street, Scene > Levels), for the drag plane.
  */
-export function RoomMesh({ room, level: fixed, still: stillProp }: { room: Room; rooms: Room[]; level?: Level; still?: boolean }) {
+export function RoomMesh({ room, level: fixed, still: stillProp, drop = 0 }: { room: Room; rooms: Room[]; level?: Level; still?: boolean; drop?: number }) {
   // Inactive floor (Scene > Levels): not clickable or selectable; the component stays the same so a floor change does not rebuild it
   const still = stillProp ?? Boolean(fixed)
   const selected = useLayout((s) => !still && ((s.selection?.type === 'room' && s.selection.id === room.id) || Boolean(s.multi?.rooms.includes(room.id))))
@@ -456,7 +462,7 @@ export function RoomMesh({ room, level: fixed, still: stillProp }: { room: Room;
     const l = fixed ?? activeLevel(s)
     if (!l) return '[]'
     const me = l.rooms.find((r) => r.id === room.id) ?? room
-    return JSON.stringify(wallRuns(me, l.rooms, 'walls', true).map((r) => ({ ...r, openings: runOpenings(r, l.items) })))
+    return JSON.stringify(wallRuns(me, wallNeighbors(l, me, s.layout), 'walls', true).map((r) => ({ ...r, openings: runOpenings(r, l.items) })))
   })
   const runs = useMemo(() => JSON.parse(sig) as RunData[], [sig])
   // The selected wall (Inspector > WallEdit) as this room's key of it: the wall between two rooms lights up on both sides
@@ -472,7 +478,7 @@ export function RoomMesh({ room, level: fixed, still: stillProp }: { room: Room;
     if (still || s.mode !== 'edit' || !l) return '[]'
     const me = l.rooms.find((r) => r.id === room.id) ?? room
     const mine = (r: WallRun) => !r.neighbor || me.id < r.neighbor || isOutdoor(l.rooms.find((o) => o.id === r.neighbor) ?? me)
-    return JSON.stringify(wallRuns(me, l.rooms, 'open', true).filter(mine))
+    return JSON.stringify(wallRuns(me, wallNeighbors(l, me, s.layout), 'open', true).filter(mine))
   })
   const openRuns = useMemo(() => JSON.parse(openSig) as WallRun[], [openSig])
   const rects = useMemo(() => rectsOf(room), [room])
@@ -531,7 +537,7 @@ export function RoomMesh({ room, level: fixed, still: stillProp }: { room: Room;
   const onDown = (e: ThreeEvent<PointerEvent>) => {
     const s = useLayout.getState()
     if (s.mode !== 'edit' || s.tool !== 'select' || e.button !== 0 || cameraKey() || usePlacement.getState().target) return
-    if (!(s.selection?.type === 'room' && s.selection.id === room.id) || !e.ray.intersectPlane(plane, hit)) return
+    if (!(s.selection?.type === 'room' && s.selection.id === room.id) || !e.ray.intersectPlane(plane.set(UP, drop), hit)) return
     e.stopPropagation()
     const b = rectBounds(rectsOf(room))
     drag.current = { x: hit.x, z: hit.z, bx: b.minX, bz: b.minZ, sx: e.nativeEvent.clientX, sy: e.nativeEvent.clientY, started: false, blocked: false }
@@ -540,7 +546,7 @@ export function RoomMesh({ room, level: fixed, still: stillProp }: { room: Room;
   }
   const onMove = (e: ThreeEvent<PointerEvent>) => {
     const d = drag.current
-    if (!d || !e.ray.intersectPlane(plane, hit)) return
+    if (!d || !e.ray.intersectPlane(plane.set(UP, drop), hit)) return
     if (!d.started) {
       if (Math.hypot(e.nativeEvent.clientX - d.sx, e.nativeEvent.clientY - d.sy) < DRAG_PX) return
       d.started = true
