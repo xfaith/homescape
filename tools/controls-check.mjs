@@ -464,6 +464,36 @@ if (spot) {
   await p.waitForTimeout(500)
 }
 
+// The tools of the floor plan editor on a phone, in a page of its own: the plan here stays as it is
+{
+  const context = await b.newContext({ viewport: { width: 390, height: 844 }, locale: 'en-US' })
+  const phone = await context.newPage()
+  await phone.goto(BASE)
+  await phone.waitForSelector('body[data-ready="1"]')
+  await phone.evaluate(() => {
+    window.__homescape.setMode('edit')
+    window.__homescape.getState().layout.addLevel({})
+  })
+  const sheet = phone.locator('#panel-open-sheet')
+  if (await sheet.isVisible().catch(() => false)) await sheet.click()
+  await phone.locator('[data-sample-plan]').click()
+  await phone.locator('[data-image-next]').click()
+  // Without a scale the calibration opens first
+  await phone.getByRole('button', { name: 'Cancel', exact: true }).click({ timeout: 3000 }).catch(() => {})
+  await phone.locator('[data-reference-plan] [data-guide-step="scale"]').click()
+  const row = phone.locator('[data-wheel-row="floor-plan-tools"]')
+  await row.waitFor()
+  const before = await row.evaluate((el) => ({ left: el.scrollLeft, over: el.scrollWidth - el.clientWidth }))
+  const view = () => phone.locator('[data-floor-plan-overlay]').locator('..').getAttribute('style')
+  const board = await view()
+  await row.hover({ position: { x: 100, y: 10 } })
+  await phone.mouse.wheel(0, 300)
+  await phone.waitForTimeout(400)
+  const after = await row.evaluate((el) => el.scrollLeft)
+  ok(before.over > 0 && after > before.left + 50 && (await view()) === board, `A mouse wheel over the floor plan tools scrolls them sideways (${before.left} to ${Math.round(after)} of ${before.over} px), the plan does not zoom`)
+  await context.close()
+}
+
 await p.click('button[title="Controls and shortcuts"]')
 await p.waitForTimeout(300)
 ok(await p.isVisible('text=Left click + drag'), 'The help card shows the new controls')

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronLeft, ChevronRight, FileWarning, X } from 'lucide-react'
 import { t } from '@/i18n'
@@ -23,6 +23,7 @@ export function PdfPagePicker({ choice: { name, document, choose } }: { choice: 
   /** Data URLs by page; null for a page that could not be drawn */
   const [drawn, setDrawn] = useState<ReadonlyMap<number, string | null>>(new Map())
   const last = Math.min(pages, first + BATCH - 1)
+  const dialog = useRef<HTMLElement>(null)
 
   useEffect(() => {
     const job = new AbortController()
@@ -42,15 +43,28 @@ export function PdfPagePicker({ choice: { name, document, choose } }: { choice: 
     const keydown = (event: KeyboardEvent) => {
       event.stopPropagation()
       if (event.key === 'Escape') choose(null)
+      if (event.key !== 'Tab') return
+      // Tab stays inside, also when the focus was lost (the arrow buttons can become disabled)
+      const buttons = [...dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? []]
+      const at = buttons.indexOf(window.document.activeElement as HTMLElement)
+      if (at > 0 && at < buttons.length - 1) return
+      const next = event.shiftKey ? (at <= 0 ? buttons.length - 1 : at - 1) : (at < 0 || at === buttons.length - 1 ? 0 : at + 1)
+      event.preventDefault()
+      buttons[next]?.focus()
     }
     window.addEventListener('keydown', keydown, true)
     return () => window.removeEventListener('keydown', keydown, true)
   }, [choose])
+  // Back to where the file was chosen
+  useEffect(() => {
+    const before = window.document.activeElement
+    return () => { if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true }) }
+  }, [])
 
   const iconButton = 'grid size-10 shrink-0 place-items-center rounded-lg border border-line bg-surface disabled:opacity-40'
   return createPortal(
     <div data-night={night} className="fixed inset-0 z-[85] grid place-items-center bg-ground/80 p-3 text-ink">
-      <section role="dialog" aria-modal="true" aria-label={t('Choose the page with the floor plan')} data-pdf-pages={pages}
+      <section ref={dialog} role="dialog" aria-modal="true" aria-label={t('Choose the page with the floor plan')} data-pdf-pages={pages}
         className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col gap-3 rounded-2xl border border-line bg-card p-4 shadow-xl">
         <header className="flex min-w-0 items-center gap-2">
           <div className="min-w-0 flex-1">

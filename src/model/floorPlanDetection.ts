@@ -1,5 +1,6 @@
 import { absorbLeftovers, closeLeaks, dropDoorsAlongWalls, interiorWindowsToDoors, trimOpenings, type DetectedPixels } from './floorPlanCleanup'
 import { closeDoors } from './floorPlanDoors'
+import { fillOutlinedWalls } from './floorPlanOutlines'
 import { analyzeBackground, darkOnLight } from './floorPlanPolarity'
 import { paintStrokes, STROKE_KIND } from './floorPlanStrokes'
 import { hexToRgb, matchWallColor } from './floorPlanWallColor'
@@ -116,6 +117,8 @@ export interface DetectionOptions {
   exteriorWindowsOnly?: boolean
   suppressDetachedObjects?: boolean
   hatchNoiseFilter?: boolean
+  /** Walls are two thin lines without a filling (floorPlanOutlines.ts) */
+  outlinedWalls?: boolean
   /** Whether walls are darker or lighter than the background; found from the image when not set */
   wallColor?: 'dark' | 'light'
   /** Color of the walls picked in the image (#rrggbb): decides what is a wall, whatever its brightness */
@@ -139,6 +142,7 @@ export type DetectionPreset =
   | 'colored'
   | 'blueprint'
   | 'hatched'
+  | 'outlined'
   | 'furnished'
 
 export const DETECTION_PRESETS:
@@ -208,6 +212,20 @@ export const DETECTION_PRESETS:
     maxWindowGap: 3.50,
     maxRepairGap: 0.20,
     hatchRadius: 2,
+  },
+
+  // Walls drawn as two thin lines: the space between them is filled first.
+  outlined: {
+    ...DEFAULT_DETECTION_OPTIONS,
+    outlinedWalls: true,
+    suppressDetachedObjects: true,
+    threshold: 190,
+    windowThreshold: 200,
+    minWallLength: 0.30,
+    minWallThickness: 0.07,
+    maxDoorGap: 0.90,
+    maxWindowGap: 3.50,
+    maxRepairGap: 0.10,
   },
 
   // Photorealistic or heavily furnished drawings.
@@ -403,6 +421,8 @@ if (gray <= options.windowThreshold && (!options.neutralWallFilter || chroma <= 
   windowEvidence[i] = 1
 }
   }
+
+  if (options.outlinedWalls) dark.set(fillOutlinedWalls(dark, width, height, metersPerPixel))
 
   if (options.hatchRadius > 0) {
     dark.set(closeHatchGaps(dark, width, height, options.hatchRadius))

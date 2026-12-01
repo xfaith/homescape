@@ -8,6 +8,7 @@ import type { ReferencePlan } from '@/model/referencePlan'
 import { useNight } from '@/scene/useNight'
 import { OPENING_REASON } from './floorPlanLabels'
 import { BOARD_WIDTH, isField, useFloorPlanViewport } from './useFloorPlanViewport'
+import { useSurfaceFocus } from './useSurfaceFocus'
 
 type PreviewLayer = 'reference' | 'corrected' | 'generated' | 'compare'
 
@@ -85,6 +86,7 @@ export function GeneratedFloorPlanPreview({ plan, image, wallMask, preview, sele
   onClose: () => void
 }) {
   const night = useNight()
+  const surface = useSurfaceFocus<HTMLElement>()
   const [layer, setLayer] = useState<PreviewLayer>('compare')
   // The same board as in the editor: image, mask and geometry keep the image's proportions, so they always line up
   const { viewport, transform, size, boardHeight, boardStyle, handlers, panMode, panning, fit, zoomCenter } = useFloorPlanViewport({
@@ -102,7 +104,7 @@ export function GeneratedFloorPlanPreview({ plan, image, wallMask, preview, sele
   }, [onClose])
 
   return (
-        <section data-night={night} className="pointer-events-auto fixed bottom-0 left-0 top-16 z-[26] flex flex-col bg-ground/98 text-ink lg:right-(--panel)" aria-label={t('Generated room geometry preview')}>
+        <section ref={surface} tabIndex={-1} style={{ outline: 'none' }} data-night={night} className="pointer-events-auto fixed bottom-0 left-0 top-16 z-[26] flex flex-col bg-ground/98 text-ink lg:right-(--panel)" aria-label={t('Generated room geometry preview')}>
           <header className="flex flex-wrap items-center gap-2 border-b border-line bg-card px-4 py-3 shadow">
             <strong className="text-sm">{t('Preview 3D floor plan')}</strong>
             <div className="ml-auto flex rounded-lg border border-line bg-surface p-1" aria-label={t('Preview layers')}>

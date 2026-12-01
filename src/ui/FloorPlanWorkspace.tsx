@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { Eraser, Eye, EyeOff, Focus, Hand, Info, Magnet, MousePointer2, Pipette, Redo2, SquareDashed, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { msg, t } from '@/i18n'
 import { positive, type Point2 } from '@/model/floorPlanCoordinates'
@@ -8,8 +8,12 @@ import type { PlanArea } from '@/model/floorPlanGuide'
 import type { ReferencePlan } from '@/model/referencePlan'
 import { formatThickness, useUnits } from '@/model/units'
 import { useNight } from '@/scene/useNight'
-import { sheetSpace, WIDE_PX } from './panelState'
+import { roomLabel } from './floorPlanLabels'
+import { usePanel } from './panelState'
 import { BOARD_WIDTH, isField, normalizedPoint, useFloorPlanViewport } from './useFloorPlanViewport'
+import { useSurfaceFocus } from './useSurfaceFocus'
+import { useWheelScrollX } from './useWheelScrollX'
+import { useWide } from './useWide'
 
 const colors: Record<BoundaryTool, string> = {
   wall: '#ef4444', outdoor: '#84cc16', door: '#f97316', opening: '#eab308', window: '#3b82f6', erase: '#ffffff', virtual: '#14b8a6',
@@ -74,6 +78,10 @@ interface Props {
 }
 
 const ACTIONS_WIDTH = 256
+/** One step of the keyboard cursor on the screen (px): finer on the plan when zoomed in. Larger with Shift. */
+const CURSOR_STEP = 10
+const CURSOR_FAST = 5
+const ARROWS: Record<string, [x: number, y: number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
 /** Corner that the explanation of an area covers, with some space around it */
 const ANSWER_SIZE = { width: 330, height: 440 }
 
@@ -88,25 +96,34 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
   const stroke = useRef<BoundaryEdit | null>(null)
   const pressed = useRef<Point2 | null>(null)
   const toolbar = useRef<HTMLDivElement>(null)
+  const tools = useWheelScrollX<HTMLDivElement>()
+  const surface = useSurfaceFocus<HTMLElement>()
+  const isWide = useWide(), panelOpen = usePanel(s => s.open), sheet = usePanel(s => s.sheet)
+  /** Where the keyboard is on the plan, while the plan has the focus */
+  const [cursor, setCursor] = useState<Point2 | null>(null)
+  /** The stroke in progress was started with the keyboard: the pointer must not move its end */
+  const byKeyboard = useRef(false)
   const cancelStroke = useCallback(() => {
     stroke.current = null
+    byKeyboard.current = false
     setDraft(null)
   }, [])
 
   // View transforms affect presentation only. All edits remain normalized to
   // the source image so fitting, panning and zooming cannot change generation.
-  const { viewport, boardHeight, boardStyle, handlers, panMode, setPanMode, panning, pinch, fit, zoomCenter, showArea, transform, size } = useFloorPlanViewport({
+  const { viewport, boardHeight, boardStyle, handlers, panMode, setPanMode, panning, pinch, fit, zoomCenter, showArea, reveal, transform, size } = useFloorPlanViewport({
     aspect: plan.aspect, image: plan.image, dragPan: tool === 'select' ? 'touch' : 'none', onPinch: cancelStroke,
   })
   // The overlay uses the image's own proportions, so room labels and strokes are not stretched on wide or tall plans.
   const yScale = boardHeight / 1000
 
+  /** How much of the plan's view the toolbar covers (wide screens) */
+  const covered = useCallback(() => Math.max(0, (toolbar.current?.getBoundingClientRect().bottom ?? 0) - (viewport.current?.getBoundingClientRect().top ?? 0)), [viewport])
+
   useEffect(() => {
     if (!focus) return
-    // The toolbar lies over the plan, and so does the side panel on narrow screens
-    const top = (toolbar.current?.getBoundingClientRect().bottom ?? 0) - (viewport.current?.getBoundingClientRect().top ?? 0)
-    showArea(focus.area, { top: Math.max(0, top), bottom: window.innerWidth < WIDE_PX ? sheetSpace() * window.innerHeight : 0 })
-  }, [focus, showArea, viewport])
+    showArea(focus.area, { top: covered(), bottom: 0 })
+  }, [focus, showArea, covered])
 
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
@@ -128,6 +145,7 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
       } else if (!mod && !event.altKey && rooms !== null && !readOnly) {
         const next = TOOLS.find(value => TOOL_KEY[value] === event.key.toLowerCase())
         if (next) {
+          if (byKeyboard.current) cancelStroke()
           setPanMode(false)
           onTool(next)
         }
@@ -141,14 +159,15 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
   // its rendered bounds are the authoritative image coordinate frame.
   const normalized = (event: PointerEvent<SVGSVGElement>): Point2 => normalizedPoint(event, event.currentTarget)
 
-  const finish = (edit: BoundaryEdit, event: PointerEvent<SVGSVGElement>): BoundaryEdit => {
-    const to = normalized(event)
-    const box = event.currentTarget.getBoundingClientRect()
-    if (snap) {
-      if (Math.abs((to.x - edit.from.x) * box.width) >= Math.abs((to.y - edit.from.y) * box.height)) to.y = edit.from.y
-      else to.x = edit.from.x
-    }
-    return { ...edit, to }
+  const strokeTo = (edit: BoundaryEdit, point: Point2): BoundaryEdit => {
+    if (!snap) return { ...edit, to: point }
+    const level = Math.abs(point.x - edit.from.x) * BOARD_WIDTH >= Math.abs(point.y - edit.from.y) * boardHeight
+    return { ...edit, to: level ? { x: point.x, y: edit.from.y } : { x: edit.from.x, y: point.y } }
+  }
+  /** Ends the stroke. Without a length it is no boundary: it would add a dot that changes detection unexpectedly. */
+  const endStroke = (edit: BoundaryEdit) => {
+    cancelStroke()
+    if (Math.hypot((edit.to.x - edit.from.x) * BOARD_WIDTH, (edit.to.y - edit.from.y) * boardHeight) * transform.scale >= 3) onBoundary(edit)
   }
 
   // Room actions sit under the room's label, inside the visible area
@@ -167,11 +186,61 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
 
   const drawing = rooms !== null && !readOnly && tool !== 'select' && !panMode && picking === 'off'
   const choosing = picking !== 'off' && !panMode && !busy
+  const usable = choosing || (rooms !== null && !busy && !readOnly)
+
+  // ---- Keyboard: the arrows move a cursor over the plan, and Enter does what a click does there
+
+  const regions = useMemo(() => rooms?.map(entry => ({ room: entry, path: new Path2D(entry.regionPath) })) ?? [], [rooms])
+  const probe = useMemo(() => document.createElement('canvas').getContext('2d'), [])
+  const under = cursor && !choosing && tool === 'select' ? regions.find(({ path }) => probe?.isPointInPath(path, cursor.x * 1000, cursor.y * 1000))?.room ?? null : null
+  const startCursor = () => {
+    if (cursor || !usable) return
+    // Where the view is, not where the plan is
+    const x = (size.width / 2 - transform.x) / positive(BOARD_WIDTH * transform.scale), y = (size.height / 2 - transform.y) / positive(boardHeight * transform.scale)
+    setCursor({ x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) })
+  }
+  const planKey = (event: ReactKeyboardEvent<SVGSVGElement>) => {
+    if (!usable || event.ctrlKey || event.metaKey || event.altKey) return
+    const arrow = ARROWS[event.key]
+    if (!cursor) {
+      // After a click with the mouse the first arrow only shows the cursor
+      if (!arrow) return
+      event.preventDefault()
+      startCursor()
+    } else if (arrow) {
+      event.preventDefault()
+      const step = (CURSOR_STEP * (event.shiftKey ? CURSOR_FAST : 1)) / transform.scale
+      const next = { x: Math.max(0, Math.min(1, cursor.x + arrow[0] * step / BOARD_WIDTH)), y: Math.max(0, Math.min(1, cursor.y + arrow[1] * step / boardHeight)) }
+      setCursor(next)
+      reveal(next, covered())
+      if (stroke.current && byKeyboard.current) setDraft(strokeTo(stroke.current, next))
+    } else if (event.key === 'Enter' && !event.repeat) {
+      event.preventDefault()
+      if (choosing) onPick(cursor)
+      else if (tool === 'select') {
+        if (under) onSelectRoom(under.id)
+        else onAsk(cursor)
+      } else if (!drawing) return
+      else if (stroke.current) endStroke(strokeTo(stroke.current, cursor))
+      else {
+        stroke.current = { tool, from: cursor, to: cursor, thicknessM }
+        byKeyboard.current = true
+        setDraft(stroke.current)
+      }
+    }
+  }
+  const keyboardHint = !cursor || !usable ? null
+    : choosing ? t('Press Enter to use the color here.')
+    : tool === 'select' ? under ? t('{room}: press Enter to select it.', { room: roomLabel(under) }) : t('No room here. Press Enter to see why.')
+    : draft ? t('Move to the end and press Enter. Escape cancels.')
+    : t('Move with the arrow keys and press Enter to start a line.')
 
   return (
-    <section data-night={night} className="pointer-events-auto fixed inset-0 z-[25] bg-ground/98 text-ink lg:right-(--panel)" aria-label={t('2D floor plan workspace')} aria-busy={busy}>
-      <div ref={toolbar} className="absolute inset-x-3 top-16 z-10 flex flex-wrap items-center gap-1 rounded-2xl border border-line bg-card/95 p-2 shadow-xl backdrop-blur lg:left-5 lg:right-5">
-        <strong className="mr-2 px-2 text-sm">{t('2D floor plan editor')}</strong>
+    <section ref={surface} tabIndex={-1} style={{ outline: 'none' }} data-night={night} className="pointer-events-auto fixed inset-0 z-[25] bg-ground/98 text-ink lg:right-(--panel)" aria-label={t('2D floor plan workspace')} aria-busy={busy}>
+      <div ref={toolbar} data-floor-plan-toolbar className="absolute inset-x-3 top-16 z-10 flex items-center gap-1 rounded-2xl border border-line bg-card/95 p-2 shadow-xl backdrop-blur lg:left-5 lg:right-5">
+        {/* One row to swipe on narrow screens, so the plan keeps its space */}
+        <div ref={tools} data-wheel-row="floor-plan-tools" role="group" aria-label={t('2D floor plan editor')} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] *:shrink-0 lg:flex-wrap lg:overflow-visible">
+        <strong className="mr-2 hidden px-2 text-sm lg:block">{t('2D floor plan editor')}</strong>
         {TOOLS.map(value => (
           <button key={value} type="button" aria-pressed={!panMode && tool === value} title={`${t(TOOL_LABEL[value])} (${TOOL_KEY[value].toUpperCase()})`} aria-label={t(TOOL_LABEL[value])}
             disabled={(rooms === null || readOnly) && value !== 'select'}
@@ -200,8 +269,9 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
         <button type="button" aria-pressed={showImage} title={t('Show reference image')} aria-label={t('Show reference image')} onClick={() => setShowImage(value => !value)} className="rounded-lg border border-line bg-surface p-2">{showImage ? <Eye size={15} /> : <EyeOff size={15} />}</button>
         <button type="button" aria-pressed={showWalls} onClick={() => onShowWalls(!showWalls)} className={`rounded-lg border px-2 py-2 text-xs ${showWalls ? 'border-brand bg-brand-50 text-brand' : 'border-line bg-surface'}`}>{t('Walls')}</button>
         <button type="button" aria-pressed={showRooms} onClick={() => setShowRooms(value => !value)} className={`rounded-lg border px-2 py-2 text-xs ${showRooms ? 'border-brand bg-brand-50 text-brand' : 'border-line bg-surface'}`}>{t('Rooms')}</button>
-        <div className="relative">
           <button data-floor-plan-legend type="button" aria-expanded={legendOpen} title={t('Overlay legend')} aria-label={t('Overlay legend')} onClick={() => setLegendOpen(value => !value)} className="rounded-lg border border-line bg-surface p-2"><Info size={15} /></button>
+        </div>
+          {/* Outside the row, which cuts off what hangs out of it */}
           {legendOpen && <div className="absolute right-0 top-full mt-2 grid w-64 grid-cols-2 gap-2 rounded-xl border border-line bg-card p-3 text-xs shadow-xl">
             <strong className="col-span-2">{t('Overlay legend')}</strong>
             <span className="flex items-center gap-2"><i className="h-3 w-3 rounded bg-red-500" />{t('Detected walls')}</span>
@@ -213,16 +283,22 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
             <span className="flex items-center gap-2"><i className="h-3 w-3 rounded bg-purple-500" />{t('Repaired wall gaps')}</span>
             <span className="flex items-center gap-2"><i className="h-3 w-3 rounded bg-teal-500" />{t('Virtual boundaries')}</span>
           </div>}
-        </div>
-        <button type="button" onClick={onReturn} title={`${t('Return to 3D')} (Esc)`} className="ml-auto flex items-center gap-1 rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-white"><X size={15} />{t('Return to 3D')}</button>
+        <button type="button" onClick={onReturn} title={`${t('Return to 3D')} (Esc)`} aria-label={t('Return to 3D')} className="flex min-h-9 shrink-0 items-center gap-1 rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-white"><X size={15} /><span className="hidden lg:inline">{t('Return to 3D')}</span></button>
       </div>
-      <div ref={viewport} data-floor-plan-workspace className={`absolute inset-x-0 bottom-0 top-16 touch-none overflow-hidden pt-14 ${panning ? 'cursor-grabbing' : panMode ? 'cursor-grab' : ''}`}
+      {/* On narrow screens between the toolbar and the panel, so neither covers the plan */}
+      <div ref={viewport} data-floor-plan-workspace style={{ bottom: !isWide && panelOpen ? `${sheet * 100}%` : 0 }} className={`absolute inset-x-0 top-32 touch-none overflow-hidden lg:top-16 ${panning ? 'cursor-grabbing' : panMode ? 'cursor-grab' : ''}`}
         {...handlers} onContextMenu={event => event.preventDefault()}>
         <div className="absolute overflow-hidden bg-white shadow-2xl" style={boardStyle}>
           {showImage && <img src={image} alt={t('Reference floor plan')} draggable={false} className="absolute inset-0 h-full w-full select-none" />}
           {showWalls && wallMask && !choosing && <img src={wallMask} alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute inset-0 h-full w-full select-none" />}
-          <svg data-floor-plan-overlay className={`absolute inset-0 h-full w-full ${choosing ? 'cursor-crosshair' : rooms === null || panMode || busy || readOnly ? 'pointer-events-none' : tool === 'select' ? 'cursor-pointer' : 'cursor-crosshair'}`} viewBox={`0 0 1000 ${boardHeight}`} preserveAspectRatio="none"
+          <svg data-floor-plan-overlay role="application" tabIndex={usable ? 0 : -1} aria-label={t('Floor plan: move with the arrow keys, faster with Shift, and press Enter')}
+            onFocus={event => { if (event.currentTarget.matches(':focus-visible')) startCursor() }} onKeyDown={planKey} onBlur={() => {
+              setCursor(null)
+              if (byKeyboard.current) cancelStroke()
+            }} style={{ outlineOffset: -3 }} className={`absolute inset-0 h-full w-full ${choosing ? 'cursor-crosshair' : rooms === null || panMode || busy || readOnly ? 'pointer-events-none' : tool === 'select' ? 'cursor-pointer' : 'cursor-crosshair'}`} viewBox={`0 0 1000 ${boardHeight}`} preserveAspectRatio="none"
             onPointerDown={event => {
+              setCursor(null)
+              if (byKeyboard.current) cancelStroke()
               if (!drawing || busy || event.button !== 0 || pinch.current) return
               event.stopPropagation()
               const from = normalized(event)
@@ -231,16 +307,11 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
               setDraft(edit)
               event.currentTarget.setPointerCapture(event.pointerId)
             }}
-            onPointerMove={event => { if (stroke.current) setDraft(finish(stroke.current, event)) }}
+            onPointerMove={event => { if (stroke.current && !byKeyboard.current) setDraft(strokeTo(stroke.current, normalized(event))) }}
             onPointerUp={event => {
-              if (!stroke.current) return
-              const edit = finish(stroke.current, event)
-              cancelStroke()
+              if (!stroke.current || byKeyboard.current) return
               if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
-              // A click without a drag is not a boundary: it would add a dot that changes detection unexpectedly
-              const box = event.currentTarget.getBoundingClientRect()
-              if (Math.hypot((edit.to.x - edit.from.x) * box.width, (edit.to.y - edit.from.y) * box.height) < 3) return
-              onBoundary(edit)
+              endStroke(strokeTo(stroke.current, normalized(event)))
             }}
             onPointerCancel={cancelStroke}>
             {drawing && <rect width="1000" height={boardHeight} fill="transparent" />}
@@ -282,6 +353,10 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
               <circle data-asked-point cx={asked.point.x * BOARD_WIDTH} cy={asked.point.y * boardHeight} r={5 / transform.scale} fill="#db2777" stroke="white" strokeWidth={2 / transform.scale} />
             </g>}
             {focus && !focus.plain && <rect data-focus-marker pointerEvents="none" x={focus.area.x * BOARD_WIDTH} y={focus.area.y * boardHeight} width={focus.area.width * BOARD_WIDTH} height={focus.area.height * boardHeight} rx={6 / transform.scale} fill="none" stroke="#d97706" strokeWidth={3 / transform.scale} strokeDasharray={`${8 / transform.scale} ${5 / transform.scale}`} />}
+            {cursor && usable && <g data-plan-cursor={`${cursor.x.toFixed(4)} ${cursor.y.toFixed(4)}`} pointerEvents="none" transform={`translate(${cursor.x * BOARD_WIDTH} ${cursor.y * boardHeight}) scale(${1 / transform.scale})`}>
+              {['white', '#4f46e5'].map((color, i) => <path key={color} d="M-16 0H-5M5 0H16M0 -16V-5M0 5V16" stroke={color} strokeWidth={i ? 2 : 5} strokeLinecap="round" />)}
+              <circle r={5} fill="none" stroke="#4f46e5" strokeWidth={1.5} />
+            </g>}
             {/* Over the rooms: a click on one of them picks its color as well */}
             {choosing && <rect data-pick-area width="1000" height={boardHeight} fill="transparent" className="cursor-crosshair"
               onPointerDown={event => { pressed.current = { x: event.clientX, y: event.clientY } }}
@@ -304,7 +379,9 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
         </p>}
         {rooms === null && !busy && picking === 'off' && <p className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-xl bg-card/95 px-4 py-3 text-sm text-ink-2 shadow">{t('Run Detect rooms in the side panel to start correcting walls, doors and windows.')}</p>}
         {tool === 'outdoor' && <p className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 rounded-full bg-lime-100/95 px-4 py-2 text-xs text-lime-950 shadow">{t('Trace a closed outdoor boundary. The enclosed region defaults to a roofless patio; select it to change it to garden or lawn.')}</p>}
-        <p className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-card/90 px-4 py-2 text-xs text-ink-2 shadow">{t('Wheel or pinch to zoom · drag with the hand tool, middle button or Space to pan')}</p>
+        <p role="status" data-keyboard-hint={keyboardHint ? '' : undefined} className={`pointer-events-none absolute bottom-4 left-1/2 w-max max-w-[92%] -translate-x-1/2 rounded-2xl px-4 py-2 text-center text-xs shadow ${keyboardHint ? 'bg-brand font-semibold text-white' : 'bg-card/90 text-ink-2 pointer-coarse:hidden'}`}>
+          {keyboardHint ?? t('Wheel or pinch to zoom · drag with the hand tool, middle button or Space to pan')}
+        </p>
       </div>
       {asked && <div className={`absolute bottom-16 ${answerSide} z-[5] hidden max-h-[60%] w-72 overflow-y-auto rounded-xl border border-line bg-card p-3 shadow-xl lg:block`}>{asked.card}</div>}
       {/* On narrow screens the side panel lies over the plan and has the same actions */}

@@ -2232,5 +2232,12 @@
  "Click a wall to use its color.": "壁をクリックすると、その色を使います。",
  "That is the background color. Click inside a wall.": "これは背景の色です。壁の内側をクリックしてください。",
  "Using the color picked from the plan": "間取り図から選んだ色を使用中",
- "Helps with gray or colored walls, especially next to darker furniture.": "灰色や色付きの壁に役立ちます。特に、近くに濃い色の家具がある場合に効果的です。"
+ "Helps with gray or colored walls, especially next to darker furniture.": "灰色や色付きの壁に役立ちます。特に、近くに濃い色の家具がある場合に効果的です。",
+ "Walls drawn as two lines": "二重線の壁",
+ "Floor plan: move with the arrow keys, faster with Shift, and press Enter": "間取り図: 矢印キーで移動し (Shiftで速く移動)、Enterを押します",
+ "Press Enter to use the color here.": "Enterを押すと、ここの色を使います。",
+ "{room}: press Enter to select it.": "{room}: Enterを押すと選択します。",
+ "No room here. Press Enter to see why.": "ここに部屋はありません。Enterを押すと理由を表示します。",
+ "Move to the end and press Enter. Escape cancels.": "終点まで移動してEnterを押してください。Escapeでキャンセルします。",
+ "Move with the arrow keys and press Enter to start a line.": "矢印キーで移動し、Enterを押して線を引き始めます。"
 }

@@ -1,4 +1,4 @@
-import { DOORWAY_RGB, type DetectedRoom, type DetectionPreset, type PixelDetection } from './floorPlanDetection'
+import { DETECTION_PRESETS, DOORWAY_RGB, type DetectedRoom, type DetectionPreset, type PixelDetection } from './floorPlanDetection'
 import { regionRuns } from './floorPlanRegions'
 
 /*
@@ -163,6 +163,8 @@ export function scoreDetection(m: DetectionMeasures, reference: number): number 
  * rarely agree on a mistake. Small, so it only decides between results that are about equally good.
  */
 const AGREEMENT = 0.01
+/** Filling spaces between lines is itself a guess, so that type must be clearly better than the others to come first */
+const FILLED_HANDICAP = 0.03
 
 export interface RankedDetection {
   preset: DetectionPreset
@@ -191,7 +193,7 @@ export function rankDetections(tried: { preset: DetectionPreset; result: PixelDe
     .map(({ preset, result, measures }) => ({
       preset,
       result,
-      score: scoreDetection(measures, reference) + AGREEMENT * found.filter(other => other.result !== result && sameResult(other.result, result)).length,
+      score: scoreDetection(measures, reference) - (DETECTION_PRESETS[preset].outlinedWalls ? FILLED_HANDICAP : 0) + AGREEMENT * found.filter(other => other.result !== result && sameResult(other.result, result)).length,
     }))
     .sort((a, b) => b.score - a.score)
   const choices: RankedDetection[] = []

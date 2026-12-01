@@ -2232,5 +2232,12 @@
  "Click a wall to use its color.": "点击一面墙以使用其颜色。",
  "That is the background color. Click inside a wall.": "这是背景颜色。请点击墙体内部。",
  "Using the color picked from the plan": "正在使用从平面图中选取的颜色",
- "Helps with gray or colored walls, especially next to darker furniture.": "适用于灰色或彩色的墙,尤其是旁边有颜色更深的家具时。"
+ "Helps with gray or colored walls, especially next to darker furniture.": "适用于灰色或彩色的墙,尤其是旁边有颜色更深的家具时。",
+ "Walls drawn as two lines": "双线墙体",
+ "Floor plan: move with the arrow keys, faster with Shift, and press Enter": "平面图:用方向键移动,按住 Shift 移动更快,然后按 Enter",
+ "Press Enter to use the color here.": "按 Enter 使用此处的颜色。",
+ "{room}: press Enter to select it.": "{room}:按 Enter 选择。",
+ "No room here. Press Enter to see why.": "这里没有房间。按 Enter 查看原因。",
+ "Move to the end and press Enter. Escape cancels.": "移动到终点并按 Enter。按 Escape 取消。",
+ "Move with the arrow keys and press Enter to start a line.": "用方向键移动,按 Enter 开始画线。"
 }

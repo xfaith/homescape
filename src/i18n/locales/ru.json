@@ -2232,5 +2232,12 @@
  "Click a wall to use its color.": "Нажмите на стену, чтобы использовать её цвет.",
  "That is the background color. Click inside a wall.": "Это цвет фона. Нажмите внутри стены.",
  "Using the color picked from the plan": "Используется цвет, выбранный на плане",
- "Helps with gray or colored walls, especially next to darker furniture.": "Помогает, если стены серые или цветные, особенно рядом с более тёмной мебелью."
+ "Helps with gray or colored walls, especially next to darker furniture.": "Помогает, если стены серые или цветные, особенно рядом с более тёмной мебелью.",
+ "Walls drawn as two lines": "Стены двойной линией",
+ "Floor plan: move with the arrow keys, faster with Shift, and press Enter": "План: перемещайтесь стрелками, с Shift быстрее, и нажмите Enter",
+ "Press Enter to use the color here.": "Нажмите Enter, чтобы использовать цвет в этом месте.",
+ "{room}: press Enter to select it.": "{room}: нажмите Enter, чтобы выбрать.",
+ "No room here. Press Enter to see why.": "Здесь нет комнаты. Нажмите Enter, чтобы узнать почему.",
+ "Move to the end and press Enter. Escape cancels.": "Перейдите к концу и нажмите Enter. Escape отменяет.",
+ "Move with the arrow keys and press Enter to start a line.": "Перемещайтесь стрелками и нажмите Enter, чтобы начать линию."
 }

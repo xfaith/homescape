@@ -95,7 +95,7 @@ const OPTION_RANGES = {
   threshold: [0, 255], windowThreshold: [0, 255], minWallLength: [0.05, 5], minWallThickness: [0.01, 1], maxDoorGap: [0, 5],
   maxWindowGap: [0, 10], minRoomArea: [0.1, 50], maxRepairGap: [0, 1], hatchRadius: [0, 6],
 } as const
-const OPTION_FLAGS = ['outlinedOpenings', 'neutralWallFilter', 'exteriorWindowsOnly', 'suppressDetachedObjects', 'hatchNoiseFilter'] as const
+const OPTION_FLAGS = ['outlinedOpenings', 'neutralWallFilter', 'exteriorWindowsOnly', 'suppressDetachedObjects', 'hatchNoiseFilter', 'outlinedWalls'] as const
 
 const readPoint = (value: unknown): Point2 => {
   const raw = object(value)

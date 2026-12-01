@@ -30,8 +30,9 @@ export function PlanTypeChoices({ choices, image, aspect, shown, onShow, onChoos
     <section ref={section} data-type-choices={choices.length} className="grid scroll-mt-2 grid-cols-1 gap-2 rounded-lg border border-brand p-2 text-xs" aria-label={t('Which result looks right?')}>
       <p className="text-sm font-semibold">{t('Which result looks right?')}</p>
       <p className="text-ink-3">{t('Look for missing walls and rooms that run together. You can correct the result afterwards.')}</p>
+      {/* Only a pointer that moves shows another result: they appear under one that rests where Detect was */}
       {choices.map((choice, index) => (
-        <button key={choice.preset} type="button" data-type-choice={choice.preset} data-shown={shown === index} onPointerEnter={() => onShow(index)} onFocus={() => onShow(index)} onClick={() => onChoose(index)}
+        <button key={choice.preset} type="button" data-type-choice={choice.preset} data-shown={shown === index} onPointerMove={event => { if (event.movementX || event.movementY) onShow(index) }} onFocus={() => onShow(index)} onClick={() => onChoose(index)}
           className={`grid min-w-0 grid-cols-1 gap-1.5 rounded-lg border p-1.5 text-left ${shown === index ? 'border-brand bg-brand-50' : 'border-line'}`}>
           <span className="relative block w-full overflow-hidden rounded bg-white" style={{ aspectRatio: aspect }}>
             <img src={image} alt="" draggable={false} className="absolute inset-0 h-full w-full opacity-60" />

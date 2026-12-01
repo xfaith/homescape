@@ -25,6 +25,7 @@ function PlanTypeIcon({ type }: { type: DetectionPreset }) {
     colored: <><path d="M6 5H32V39H6Z" fill="#f7d9a8" /><path d="M32 5H58V24H32Z" fill="#b5dcef" /><path d="M32 24H58V39H32Z" fill="#c6e6b8" /><path d={walls} stroke="#333" strokeWidth={3} /></>,
     blueprint: <><path d={walls} stroke="#1d4ed8" strokeWidth={2.5} /><path d="M6 42H58M6 40.5v3M58 40.5v3M61 5V39" stroke="#1d4ed8" strokeWidth={0.8} /></>,
     hatched: <><path d={walls} stroke="#111" strokeWidth={5} /><path d={walls} stroke="#fff" strokeWidth={3.4} /><path d={walls} stroke="#111" strokeWidth={3.4} strokeDasharray="0.8 1.6" /></>,
+    outlined: <><path d={walls} stroke="#111" strokeWidth={5} /><path d={walls} stroke="#fff" strokeWidth={3.2} /></>,
     furnished: <><path d="M6 5H58V39H6Z" fill="#d8b98c" /><path d="M6 12H58M6 19H58M6 26H58M6 33H58" stroke="#c4a272" strokeWidth={0.8} /><rect x={11} y={10} width={14} height={9} rx={2} fill="#6f88b5" /><circle cx={45} cy={14} r={5} fill="#8a5a36" /><rect x={38} y={29} width={15} height={7} rx={1} fill="#f3efe8" /><path d={walls} stroke="#444" strokeWidth={3} /></>,
   }
   return <svg viewBox="0 0 64 45" aria-hidden="true" fill="none" className="w-full rounded bg-white">{drawing[type]}</svg>

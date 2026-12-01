@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Also by hand, for any branch
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -19,3 +24,37 @@ jobs:
       - run: npm run lint
       - run: npm run i18n:check
       - run: npm run build
+
+  # The floor plan import in a real browser (the runner comes with Google Chrome). No Home Assistant is involved.
+  floor-plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Start the dev server
+        run: |
+          npm run dev > dev-server.log 2>&1 &
+          for attempt in $(seq 1 60); do
+            curl --silent --fail --output /dev/null http://localhost:5190/ && exit 0
+            sleep 1
+          done
+          cat dev-server.log
+          exit 1
+      - run: npm run check:floor-plan
+      - name: Keep the screenshots of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: floor-plan-check
+          path: |
+            shots/*.png
+            dev-server.log
+          if-no-files-found: ignore
+          retention-days: 7

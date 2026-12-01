@@ -2232,5 +2232,12 @@
  "Click a wall to use its color.": "Klik op een muur om de kleur ervan te gebruiken.",
  "That is the background color. Click inside a wall.": "Dat is de achtergrondkleur. Klik binnen een muur.",
  "Using the color picked from the plan": "De in de plattegrond gekozen kleur wordt gebruikt",
- "Helps with gray or colored walls, especially next to darker furniture.": "Helpt bij grijze of gekleurde muren, vooral naast donkerder meubels."
+ "Helps with gray or colored walls, especially next to darker furniture.": "Helpt bij grijze of gekleurde muren, vooral naast donkerder meubels.",
+ "Walls drawn as two lines": "Muren als dubbele lijn",
+ "Floor plan: move with the arrow keys, faster with Shift, and press Enter": "Plattegrond: beweeg met de pijltoetsen, sneller met Shift, en druk op Enter",
+ "Press Enter to use the color here.": "Druk op Enter om de kleur op deze plek te gebruiken.",
+ "{room}: press Enter to select it.": "{room}: druk op Enter om te selecteren.",
+ "No room here. Press Enter to see why.": "Hier is geen kamer. Druk op Enter om te zien waarom.",
+ "Move to the end and press Enter. Escape cancels.": "Ga naar het einde en druk op Enter. Escape annuleert.",
+ "Move with the arrow keys and press Enter to start a line.": "Beweeg met de pijltoetsen en druk op Enter om een lijn te beginnen."
 }

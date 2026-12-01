@@ -10,10 +10,19 @@ import { moveReference, useReferencePlan } from './referencePlan'
  * Data safety: a draft is only written after it was read successfully. Data this version cannot read is never overwritten
  * on its own, a write stops when another tab saved meanwhile, and whatever the user chooses to replace is kept as a copy
  * ("Other saved drafts"). A draft is deleted only when its reference was removed here, after a copy of it was kept.
+ *
+ * Images are stored once, apart from the drafts: a draft changes often, its image never does. A draft and its image are
+ * always written in one transaction, so there is never one without the other, and an image is only deleted in the
+ * transaction that removed its last draft or copy.
  */
 
 const DB = 'homescape-floor-plans'
+/** 1: the image was part of every draft. Such drafts can still be opened and change with their next save. */
+const DB_VERSION = 2
 const STORE = 'drafts'
+const IMAGES = 'images'
+/** Drafts and copies by the image they use */
+const BY_IMAGE = 'image'
 const SAVE_DELAY = 800
 /** Copies of versions the user did not choose: never deleted on their own */
 const KEPT = 'kept:'
@@ -28,8 +37,13 @@ interface DraftRecord {
   updatedAt: number
   name: string
   data: unknown
-  source: Blob
+  /** Key of its image */
+  image?: string
+  /** The image itself, in drafts of database version 1 */
+  source?: Blob
 }
+/** A draft as it is stored, with its image; null when that is missing */
+interface StoredDraft { record: DraftRecord; blob: unknown }
 
 export type DraftStatus =
   | 'loading' | 'ready' | 'saving' | 'saved'
@@ -55,8 +69,12 @@ const moved = new Map<string, string>()
 let database: Promise<IDBDatabase> | null = null
 function open(): Promise<IDBDatabase> {
   database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DB, 1)
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE, { keyPath: 'key' })
+    const request = indexedDB.open(DB, DB_VERSION)
+    request.onupgradeneeded = ({ oldVersion }) => {
+      const drafts = oldVersion < 1 ? request.result.createObjectStore(STORE, { keyPath: 'key' }) : request.transaction!.objectStore(STORE)
+      drafts.createIndex(BY_IMAGE, 'image')
+      request.result.createObjectStore(IMAGES)
+    }
     request.onsuccess = () => {
       const db = request.result
       const forget = () => { database = null }
@@ -74,62 +92,132 @@ function open(): Promise<IDBDatabase> {
 }
 
 /** Runs one transaction; resolves after it is complete, so a resolved write is really stored */
-async function transact<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore, done: (value: T) => void) => void): Promise<T> {
+async function transact<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore, done: (value: T) => void, images: IDBObjectStore) => void): Promise<T> {
   const db = await open()
   return new Promise<T>((resolve, reject) => {
     let result: { value: T } | null = null
-    const tx = db.transaction(STORE, mode)
+    const tx = db.transaction([STORE, IMAGES], mode)
     tx.oncomplete = () => (result ? resolve(result.value) : reject(new Error('no result')))
     tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('storage failed'))
-    work(tx.objectStore(STORE), (value) => { result = { value } })
+    work(tx.objectStore(STORE), (value) => { result = { value } }, tx.objectStore(IMAGES))
   })
 }
 
-const read = (key: string) => transact<DraftRecord | null>('readonly', (store, done) => {
-  const request = store.get(key)
-  request.onsuccess = () => done((request.result as DraftRecord | undefined) ?? null)
-})
-
-/** Writes or deletes only while the stored version is the one this tab knows; false when it is not */
-const replace = (key: string, expected: string | null, next: DraftRecord | null) => transact<boolean>('readwrite', (store, done) => {
+/** In one transaction, so another tab cannot remove the image in between */
+const read = (key: string) => transact<StoredDraft | null>('readonly', (store, done, images) => {
   const request = store.get(key)
   request.onsuccess = () => {
-    const current = (request.result as DraftRecord | undefined)?.rev ?? null
-    if (current !== expected) return done(false)
-    if (next) store.put(next)
-    else store.delete(key)
-    done(true)
+    const record = request.result as DraftRecord | undefined
+    if (!record) return done(null)
+    if (record.image === undefined) return done({ record, blob: record.source })
+    const image = images.get(String(record.image))
+    image.onsuccess = () => done({ record, blob: image.result })
   }
 })
 
-async function makeRecord(key: string): Promise<DraftRecord | null> {
+/** Keys of stored images. A source never changes, and neither does its image. */
+const imageKeys = new WeakMap<HTMLCanvasElement, string>()
+function imageKey(source: HTMLCanvasElement): string {
+  let key = imageKeys.get(source)
+  if (!key) {
+    key = unique('img')
+    imageKeys.set(source, key)
+  }
+  return key
+}
+const unique = (prefix: string) => `${uid(prefix)}-${Math.random().toString(36).slice(2)}`
+
+/** Deletes an image that no draft or copy uses any more. Call it after the changes of the same transaction. */
+function dropUnused(store: IDBObjectStore, images: IDBObjectStore, image: unknown) {
+  // A damaged draft can have anything here; not every value is allowed as a key
+  if (typeof image !== 'string') return
+  const uses = store.index(BY_IMAGE).count(image)
+  uses.onsuccess = () => { if (!uses.result) images.delete(image) }
+}
+
+/** Puts a draft and, unless it is stored already, its image. Without the needed `blob` nothing is written. */
+function put(store: IDBObjectStore, images: IDBObjectStore, record: DraftRecord, blob: Blob | null, done: (stored: boolean) => void) {
+  if (record.image === undefined) {
+    store.put(record)
+    return done(true)
+  }
+  const { image } = record
+  const there = images.count(image)
+  there.onsuccess = () => {
+    if (!there.result) {
+      if (!blob) return done(false)
+      images.put(blob, image)
+    }
+    store.put(record)
+    done(true)
+  }
+}
+
+/** The image is only encoded when it is not stored yet: 'image' means that it is needed */
+async function withImage<T>(source: HTMLCanvasElement, work: (blob: Blob | null) => Promise<T | 'image'>): Promise<T> {
+  const first = await work(null)
+  if (first !== 'image') return first
+  const second = await work(await sourceBlob(source))
+  if (second === 'image') throw new Error('the image was not stored')
+  return second
+}
+
+/** Writes or deletes only while the stored version is the one this tab knows ('changed' when it is not) */
+const replace = (key: string, expected: string | null, next: DraftRecord | null, blob: Blob | null = null) => transact<'done' | 'changed' | 'image'>('readwrite', (store, done, images) => {
+  const request = store.get(key)
+  request.onsuccess = () => {
+    const current = request.result as DraftRecord | undefined
+    if ((current?.rev ?? null) !== expected) return done('changed')
+    if (next) {
+      put(store, images, next, blob, (stored) => {
+        if (stored && current?.image !== next.image) dropUnused(store, images, current?.image)
+        done(stored ? 'done' : 'image')
+      })
+    } else {
+      store.delete(key)
+      dropUnused(store, images, current?.image)
+      done('done')
+    }
+  }
+})
+
+function makeRecord(key: string): { record: DraftRecord; source: HTMLCanvasElement } | null {
   const plan = useReferencePlan.getState().plans[key]
   if (!plan) return null
   const data = projectData(plan, useFloorPlanEditor.getState().sessions[key])
-  return { key, rev: `${uid('rev')}-${Math.random().toString(36).slice(2)}`, updatedAt: Date.now(), name: plan.name, data, source: await sourceBlob(plan.source) }
+  return { record: { key, rev: unique('rev'), updatedAt: Date.now(), name: plan.name, data, image: imageKey(plan.source) }, source: plan.source }
 }
 
-const keepCopy = (record: DraftRecord) => transact<boolean>('readwrite', (store, done) => {
+/** Copy of a stored draft as it is, even when it cannot be read; its image stays because the copy uses it */
+const keepStored = (record: DraftRecord) => transact<boolean>('readwrite', (store, done) => {
   store.put({ ...record, key: `${KEPT}${uid('copy')}` })
   done(true)
 })
 
+const keepOpen = ({ record, source }: { record: DraftRecord; source: HTMLCanvasElement }) => withImage(source, (blob) => transact<'done' | 'image'>('readwrite', (store, done, images) => {
+  put(store, images, { ...record, key: `${KEPT}${uid('copy')}` }, blob, (stored) => done(stored ? 'done' : 'image'))
+}))
+
 /** One transaction: the older copies only go once the new one is stored */
-const keepRemovedCopy = (record: DraftRecord) => transact<boolean>('readwrite', (store, done) => {
-  store.put({ ...record, key: `${REMOVED}${uid('copy')}` })
-  const copies: { key: string; updatedAt: number }[] = []
-  const request = store.openCursor(IDBKeyRange.bound(REMOVED, `${REMOVED}\uffff`))
-  request.onsuccess = () => {
-    const cursor = request.result
-    if (cursor) {
-      const { key, updatedAt } = cursor.value as DraftRecord
-      copies.push({ key, updatedAt: Number(updatedAt) || 0 })
-      return cursor.continue()
+const keepRemovedCopy = ({ record, source }: { record: DraftRecord; source: HTMLCanvasElement }) => withImage(source, (blob) => transact<'done' | 'image'>('readwrite', (store, done, images) => {
+  put(store, images, { ...record, key: `${REMOVED}${uid('copy')}` }, blob, (stored) => {
+    if (!stored) return done('image')
+    const copies: { key: string; updatedAt: number; image?: string }[] = []
+    const request = store.openCursor(IDBKeyRange.bound(REMOVED, `${REMOVED}\uffff`))
+    request.onsuccess = () => {
+      const cursor = request.result
+      if (cursor) {
+        const { key, updatedAt, image } = cursor.value as DraftRecord
+        copies.push({ key, updatedAt: Number(updatedAt) || 0, image })
+        return cursor.continue()
+      }
+      const old = copies.sort((a, b) => b.updatedAt - a.updatedAt).slice(MAX_REMOVED)
+      for (const { key } of old) store.delete(key)
+      for (const { image } of old) dropUnused(store, images, image)
+      done('done')
     }
-    for (const { key } of copies.sort((a, b) => b.updatedAt - a.updatedAt).slice(MAX_REMOVED)) store.delete(key)
-    done(true)
-  }
-})
+  })
+}))
 
 // ---- Persistent storage
 
@@ -163,14 +251,14 @@ async function write(key: string): Promise<boolean> {
   if (expected === undefined) return false
   try {
     const plan = useReferencePlan.getState().plans[key], session = useFloorPlanEditor.getState().sessions[key]
-    const record = await makeRecord(key)
-    if (!record) return false
-    if (!(await replace(key, expected, record))) {
+    const made = makeRecord(key)
+    if (!made) return false
+    if (await withImage(made.source, (blob) => replace(key, expected, made.record, blob)) === 'changed') {
       known.delete(key)
       setStatus(key, 'conflict')
       return false
     }
-    known.set(key, record.rev)
+    known.set(key, made.record.rev)
     // Changes made meanwhile have their own save coming
     if (plan === useReferencePlan.getState().plans[key] && session === useFloorPlanEditor.getState().sessions[key]) setStatus(key, 'saved')
     return true
@@ -191,7 +279,7 @@ async function erase(key: string) {
   const expected = known.get(key)
   if (!expected) return
   try {
-    if (await replace(key, expected, null)) {
+    if (await replace(key, expected, null) === 'done') {
       known.set(key, null)
       setStatus(key, 'ready')
     } else {
@@ -238,8 +326,8 @@ document.addEventListener('visibilitychange', () => {
  */
 export async function keepBeforeRemoving(key: string): Promise<void> {
   // Reads the plan now, not when the copy's turn in the queue comes
-  const record = await makeRecord(key)
-  if (record) await enqueue(() => keepRemovedCopy(record))
+  const made = makeRecord(key)
+  if (made) await enqueue(() => keepRemovedCopy(made))
 }
 
 /** Puts an opened project on a floor, replacing what is there */
@@ -252,22 +340,25 @@ export function placeProject(key: string, project: OpenedProject) {
 
 // ---- Reading
 
-async function openRecord(record: DraftRecord): Promise<OpenedProject> {
-  if (!(record.source instanceof Blob)) throw new ProjectError('unreadable')
-  return openProject(readProject(record.data), record.source)
+async function openRecord({ record, blob }: StoredDraft): Promise<OpenedProject> {
+  if (!(blob instanceof Blob)) throw new ProjectError('unreadable')
+  const project = await openProject(readProject(record.data), blob)
+  // Its image is stored: the next save does not write it again
+  if (typeof record.image === 'string') imageKeys.set(project.plan.source, record.image)
+  return project
 }
 
 async function load(key: string, replaceOpen = false) {
   if (known.has(key)) return
   setStatus(key, 'loading')
-  let record: DraftRecord | null
+  let stored: StoredDraft | null
   try {
-    record = await read(key)
+    stored = await read(key)
   } catch {
     return setStatus(key, 'unread')
   }
   const working = Boolean(useReferencePlan.getState().plans[key])
-  if (!record) {
+  if (!stored) {
     known.set(key, null)
     setStatus(key, 'ready')
     if (working) changed(key)
@@ -276,11 +367,11 @@ async function load(key: string, replaceOpen = false) {
   // Something is already open here (made while the draft could not be read): let the user choose
   if (working && !replaceOpen) return setStatus(key, 'conflict')
   try {
-    const project = await openRecord(record)
+    const project = await openRecord(stored)
     if (!replaceOpen && useReferencePlan.getState().plans[key]) return setStatus(key, 'conflict')
     placing = true
     placeProject(key, project)
-    known.set(key, record.rev)
+    known.set(key, stored.record.rev)
     setStatus(key, 'saved')
   } catch (error) {
     setStatus(key, error instanceof ProjectError ? error.code : 'unread')
@@ -303,8 +394,8 @@ export const retrySave = (key: string) => changed(key)
 export const keepThisVersion = (key: string) => enqueue(async () => {
   try {
     const stored = await read(key)
-    if (stored) await keepCopy(stored)
-    known.set(key, stored?.rev ?? null)
+    if (stored) await keepStored(stored.record)
+    known.set(key, stored?.record.rev ?? null)
     if (useReferencePlan.getState().plans[key]) {
       await write(key)
     } else {
@@ -319,8 +410,8 @@ export const keepThisVersion = (key: string) => enqueue(async () => {
 /** Opens the version another tab saved; this tab's one stays as a copy */
 export const openStoredVersion = (key: string) => enqueue(async () => {
   try {
-    const mine = await makeRecord(key)
-    if (mine) await keepCopy(mine)
+    const mine = makeRecord(key)
+    if (mine) await keepOpen(mine)
     known.delete(key)
     await load(key, true)
   } catch {
@@ -353,11 +444,11 @@ export const otherDrafts = (floors: ReadonlySet<string>) => transact<OtherDraft[
 
 /** Opens another draft on this floor; it leaves the list once it is stored here */
 export const openOtherDraft = (other: string, key: string) => enqueue(async () => {
-  const record = await read(other)
-  if (!record) throw new ProjectError('unreadable')
-  placeProject(key, await openRecord(record))
+  const stored = await read(other)
+  if (!stored) throw new ProjectError('unreadable')
+  placeProject(key, await openRecord(stored))
   if (await write(key)) {
-    await replace(other, record.rev, null)
+    await replace(other, stored.record.rev, null)
     known.delete(other)
     useDraftStatus.setState((s) => {
       const status = { ...s.status }
@@ -367,7 +458,11 @@ export const openOtherDraft = (other: string, key: string) => enqueue(async () =
   }
 })
 
-export const deleteOtherDraft = (key: string) => enqueue(() => transact<boolean>('readwrite', (store, done) => {
-  store.delete(key)
-  done(true)
+export const deleteOtherDraft = (key: string) => enqueue(() => transact<boolean>('readwrite', (store, done, images) => {
+  const request = store.get(key)
+  request.onsuccess = () => {
+    store.delete(key)
+    dropUnused(store, images, (request.result as DraftRecord | undefined)?.image)
+    done(true)
+  }
 }))

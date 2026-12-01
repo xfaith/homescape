@@ -39,6 +39,7 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource,
   const planAreas = await import('/src/model/floorPlanAreas.ts')
   const planLines = await import('/src/model/floorPlanLines.ts')
   const planSample = await import('/src/model/floorPlanSample.ts')
+  const planOutlines = await import('/src/model/floorPlanOutlines.ts')
   const planDoors = await import('/src/model/floorPlanDoors.ts')
   const wallColors = await import('/src/model/floorPlanWallColor.ts')
   const geometryModel = await import('/src/model/geometry.ts')
@@ -393,6 +394,7 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource,
     'flat transform': c => { c.plan.toSource = [0, 0, 0, 0, 0, 0, 0, 0, 1] },
     'view behind the horizon': c => { c.plan.toSource = [1, 0, 0, 0, 1, 0, -2, 0, 1] },
     'three corners': c => { c.plan.cornerDraft.pop() },
+    'outlined walls that are no switch': c => { c.session.options.outlinedWalls = 'yes' },
     'picked color that is none': c => { c.session.options.wallHex = 'url(x)' },
     'unknown wall color': c => { c.session.options.wallColor = 'red' },
     'short transform': c => { c.plan.toSource = [1, 0] },
@@ -559,6 +561,63 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource,
     check(open.skippedAt.length === 1 && open.closets === 1 && auto.measureDetection(open).noise === 0 && shut.skippedAt.length === 1 && shut.closets === 0 && auto.measureDetection(shut).noise > 0, `a small space with a door is a closet, not noise (${open.closets}, ${shut.closets})`)
     const clean = auto.measureDetection(found({ arc: 'down' })), blocky = auto.measureDetection(found({ arc: 'down', extra: g => g.fillRect(.2, 1, 1, 1.6) }))
     check(clean.blocks === 0 && blocky.blocks > .02 && auto.scoreDetection(clean, clean.enclosed) > auto.scoreDetection({ ...clean, blocks: blocky.blocks }, clean.enclosed), `walls are never as thick as furniture (${clean.blocks}, ${blocky.blocks.toFixed(2)})`)
+  }
+
+  // Walls drawn as two lines. 8 x 5 m at 80 px/m; lines are 2 cm, walls 24 and 14 cm thick.
+  {
+    const px = 80
+    const draw = (extra, filled = false) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 9 * px; canvas.height = 6 * px
+      const g = canvas.getContext('2d', { willReadFrequently: true })
+      g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height)
+      g.scale(px, px); g.translate(.5, .5)
+      g.strokeStyle = g.fillStyle = '#222'; g.lineWidth = .02
+      // The outline of the walls as one shape, with a 0.8 m door in the middle wall
+      g.beginPath()
+      g.rect(0, 0, 8, 5)
+      for (const [x0, x1] of [[.24, 3.9], [4.04, 7.76]]) {
+        const mid = x0 < 1 ? x1 : x0, far = x0 < 1 ? x0 : x1
+        g.moveTo(far, .24); g.lineTo(mid, .24); g.lineTo(mid, 2)
+        g.moveTo(mid, 2.8); g.lineTo(mid, 4.76); g.lineTo(far, 4.76); g.lineTo(far, .24)
+      }
+      g.moveTo(3.9, 2); g.lineTo(4.04, 2); g.moveTo(3.9, 2.8); g.lineTo(4.04, 2.8)
+      g.stroke()
+      if (filled) for (const wall of [[0, 0, 8, .24], [0, 4.76, 8, .24], [0, 0, .24, 5], [7.76, 0, .24, 5], [3.9, 0, .14, 2], [3.9, 2.8, .14, 2.2]]) g.fillRect(...wall)
+      if (extra) extra(g)
+      return canvas
+    }
+    const found = (preset, extra, filled) => detection.detectPixels(detection.readDetectionInput({ image: draw(extra, filled), width: 9 }), detection.DETECTION_PRESETS[preset])
+    const plain = found('outlined'), others = presets.filter(([preset]) => preset !== 'outlined').map(([preset]) => found(preset).rooms.length)
+    const sizes = plain.rooms.map(room => `${room.widthM.toFixed(1)}x${room.depthM.toFixed(1)}`)
+    check(plain.rooms.length === 2 && near(plain.rooms[0].widthM, 3.7, .12) && near(plain.rooms[0].depthM, 4.5, .12) && others.every(count => count < 2) && found('outlined', null, true).rooms.length === 2, `walls drawn as two lines are found, and filled ones too (${sizes}; other types ${others})`)
+    const ranked = auto.rankDetections(presets.map(([preset, options]) => {
+      const result = detection.detectPixels(detection.readDetectionInput({ image: draw(), width: 9 }), options)
+      return { preset, result, measures: auto.measureDetection(result) }
+    }))
+    check(ranked[0]?.preset === 'outlined' && ranked[0].result.rooms.length === 2, 'the automatic plan type finds them as well')
+
+    // What the filling leaves alone, on the lines only: how many pixels of a place are filled (shares)
+    const filledShare = (extra, [x, y, w, h]) => {
+      const { pixels, width, height } = detection.readDetectionInput({ image: draw(extra), width: 9 })
+      const ink = Uint8Array.from({ length: width * height }, (_, i) => (pixels[i * 4] < 190 ? 1 : 0))
+      const walls = planOutlines.fillOutlinedWalls(ink, width, height, 9 / width)
+      let count = 0, total = 0
+      for (let row = Math.round((y + .5) * px); row < (y + h + .5) * px; row++) for (let column = Math.round((x + .5) * px); column < (x + w + .5) * px; column++) { total++; count += walls[row * width + column] }
+      return count / total
+    }
+    const stairs = g => { for (let step = 0; step < 8; step++) g.strokeRect(.24 + step * .26, 3.76, .26, 1) }
+    const glass = g => { g.fillStyle = '#fff'; g.fillRect(1, .01, 1.5, .22); g.strokeRect(1, 0, 1.5, .24); for (const y of [.08, .16]) { g.beginPath(); g.moveTo(1, y); g.lineTo(2.5, y); g.stroke() } }
+    const table = g => g.strokeRect(1.5, 2, 1.2, .8)
+    const letters = g => { g.font = '.3px sans-serif'; g.fillText('BOARD 808', 1.2, 3) }
+    const left = { stairs: filledShare(stairs, [.5, 4, 1.5, .5]), glass: filledShare(glass, [1.2, .1, 1.1, .04]), table: filledShare(table, [1.6, 2.1, 1, .6]), letters: filledShare(letters, [1.2, 2.7, 1.6, .3]), room: filledShare(null, [.6, .6, 2.8, 3.8]) }
+    const wall = filledShare(null, [1, .02, 5, .2])
+    check(wall > .97 && left.stairs < .12 && left.glass < .4 && left.table < .02 && left.letters < .1 && left.room === 0, `only walls are filled: not stairs, windows, tables or letters (${wall.toFixed(2)}; ${Object.entries(left).map(([name, share]) => `${name} ${share.toFixed(2)}`).join(', ')})`)
+    const shelf = g => g.strokeRect(1.2, 2.2, 1.4, .3)
+    const withShelf = found('outlined', shelf)
+    check(withShelf.rooms.length === 2 && near(withShelf.rooms[0].area, plain.rooms[0].area, .3) && near(withShelf.rooms[1].area, plain.rooms[1].area, .3), 'a narrow shelf in a room is no wall')
+    const lengthOnly = new Uint8Array(40 * 30)
+    check(planOutlines.fillOutlinedWalls(lengthOnly, 40, 30, .05).every(value => value === 0) && planOutlines.fillOutlinedWalls(lengthOnly.fill(1), 40, 30, .05).some(value => value === 1) && planOutlines.fillOutlinedWalls(new Uint8Array(1), 1, 1, 5).length === 1, 'empty, full and tiny images are no problem')
   }
 
   // Walls by a picked color: gray walls, and black furniture that would join two of them
@@ -1223,7 +1282,7 @@ if (!undoIsolated) failures += 1
 const automaticFirst = await page.locator('[data-plan-auto]').getAttribute('aria-pressed') === 'true' && await page.locator('[data-tuning]').count() === 0
 report(automaticFirst, 'a new plan starts with the automatic plan type')
 await page.locator('[data-plan-type="detailed"]').click()
-const settingsVisible = await page.getByText('Advanced detection settings', { exact: false }).first().isVisible() && await page.locator('[data-plan-type]').count() === 6
+const settingsVisible = await page.getByText('Advanced detection settings', { exact: false }).first().isVisible() && await page.locator('[data-plan-type]').count() === 7
 console.log(`${settingsVisible ? 'PASS' : 'FAIL'} detection settings remain in the sidebar`)
 if (!settingsVisible) failures += 1
 const overlay = page.locator('[data-floor-plan-overlay]')
@@ -1615,6 +1674,19 @@ const labSession = () => lab.evaluate(() => {
 })
 const beforeChoice = await labSession()
 report(offered >= 1 && offered <= 3 && !beforeChoice?.rooms && workerStarts === 1, `the automatic plan type offers ${offered} results and changes nothing before one is chosen`)
+// The results appear under the pointer, which still rests where the button was
+const shownFirst = await lab.locator('[data-type-choice]').first().getAttribute('data-shown') === 'true'
+const secondChoice = offered > 1 ? await lab.locator('[data-type-choice]').nth(1).boundingBox() : null
+let followsPointer = true
+if (secondChoice) {
+  await lab.mouse.move(secondChoice.x + 30, secondChoice.y + 30)
+  await lab.mouse.move(secondChoice.x + 60, secondChoice.y + 40, { steps: 3 })
+  await lab.waitForTimeout(100)
+  followsPointer = await lab.locator('[data-type-choice]').nth(1).getAttribute('data-shown') === 'true'
+  await lab.locator('[data-type-choice]').first().focus()
+  await lab.waitForTimeout(100)
+}
+report(shownFirst && followsPointer, 'the most likely result is shown first, and another one only when the pointer moves over it')
 const readOnlyTools = await lab.getByTitle('Add wall').isDisabled()
 const shownMask = () => lab.locator('[data-floor-plan-workspace] img[src^="data:image/png"]').nth(1).getAttribute('src')
 const firstMask = await shownMask()
@@ -1940,6 +2012,191 @@ await studio.close()
   await asking.close()
 }
 
+// Corrections without a mouse, where the keyboard focus goes, and the editor on a phone
+{
+  const keyContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-GB' })
+  const keys = await keyContext.newPage()
+  const keyErrors = []
+  keys.on('pageerror', error => keyErrors.push(error.message))
+  keys.on('console', message => { if (message.type() === 'error') keyErrors.push(message.text()) })
+  await keys.goto(BASE)
+  await keys.waitForSelector('body[data-ready="1"]')
+  await keys.evaluate(() => { window.__homescape.setMode('edit'); window.__homescape.getState().layout.addLevel({}) })
+  const keyPlan = Buffer.from(await keys.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1200
+    canvas.height = 900
+    const context = canvas.getContext('2d')
+    context.fillStyle = '#fff'
+    context.fillRect(0, 0, 1200, 900)
+    context.fillStyle = '#000'
+    for (const area of [[100, 100, 1000, 20], [100, 780, 1000, 20], [100, 100, 20, 700], [1080, 100, 20, 700], [590, 100, 20, 700]]) context.fillRect(...area)
+    // The left room is open here
+    context.clearRect(120, 100, 25, 20)
+    return canvas.toDataURL('image/png').split(',')[1]
+  }), 'base64')
+  await keys.getByLabel('Upload reference image').setInputFiles({ name: 'keys.png', mimeType: 'image/png', buffer: keyPlan })
+  await keys.locator('[data-image-next]').click()
+  await keys.locator('#reference-width').fill('12 m')
+  await keys.locator('#reference-width').press('Enter')
+  await keys.locator('[data-continue-detect]').click()
+  await keys.locator('[data-plan-type="simple"]').click()
+  await keys.locator('[data-detect]').click()
+  const settled = () => keys.locator('section[aria-label="2D floor plan workspace"][aria-busy="false"]').waitFor()
+  const keySession = () => keys.evaluate(() => {
+    const session = Object.values(window.__homescape.floorPlan().sessions)[0]
+    return { rooms: session.rooms?.length ?? null, edits: session.edits, selected: session.selectedRoom, hex: session.options.wallHex ?? null }
+  })
+  await keys.waitForFunction(() => Object.values(window.__homescape.floorPlan().sessions)[0]?.rooms?.length === 1)
+  await settled()
+  const plan = keys.locator('[data-floor-plan-overlay]'), mark = keys.locator('[data-plan-cursor]'), hint = keys.locator('[data-keyboard-hint]')
+  const at = async () => (await mark.getAttribute('data-plan-cursor')).split(' ').map(Number)
+  /** Moves the cursor to a place of the drawing with the arrow keys */
+  const go = async (x, y) => {
+    for (const [axis, goal, size, less, more] of [[0, x, 1200, 'ArrowLeft', 'ArrowRight'], [1, y, 900, 'ArrowUp', 'ArrowDown']]) {
+      const width = (await plan.boundingBox())[axis ? 'height' : 'width']
+      for (let i = 0; i < 400; i++) {
+        const off = (goal / size - (await at())[axis]) * width
+        if (Math.abs(off) <= 5.5) break
+        await keys.keyboard.press(`${Math.abs(off) > 50 ? 'Shift+' : ''}${off < 0 ? less : more}`)
+      }
+    }
+  }
+  const focused = selector => keys.waitForFunction(query => document.activeElement?.matches(query), selector, { timeout: 3000 }).then(() => true, () => false)
+
+  await keys.getByRole('button', { name: 'Return to 3D' }).focus()
+  await keys.keyboard.press('Tab')
+  const reached = await focused('[data-floor-plan-overlay]') && await mark.isVisible()
+  const before = await at()
+  await keys.keyboard.press('ArrowRight')
+  const step = (await at())[0] - before[0]
+  await keys.keyboard.press('Shift+ArrowRight')
+  const fast = (await at())[0] - before[0] - step
+  report(reached && step > 0 && Math.abs(fast - 5 * step) < .0005, `Tab reaches the plan and the arrow keys move a cursor there (${step.toFixed(4)}, ${fast.toFixed(4)})`)
+  await go(850, 450)
+  const overRoom = await hint.textContent()
+  await keys.keyboard.press('Enter')
+  const chosen = (await keySession()).selected
+  await go(350, 450)
+  const overNone = await hint.textContent()
+  await keys.keyboard.press('Enter')
+  const explained = await keys.locator('[data-area-place="plan"][data-area-answer="open"]').waitFor({ timeout: 5000 }).then(() => true, () => false)
+  await keys.keyboard.press('Escape')
+  report(/press Enter to select it/.test(overRoom) && chosen !== null && /No room here/.test(overNone) && explained && await hint.getAttribute('role') === 'status', `Enter selects a room or explains a missing one, and the place is announced (${overRoom})`)
+  await keys.screenshot({ path: 'shots/floor-plan-keyboard.png' })
+
+  await keys.keyboard.press('w')
+  await go(104, 112)
+  await keys.keyboard.press('Enter')
+  await keys.keyboard.press('Shift+ArrowRight')
+  const started = await hint.textContent()
+  await keys.keyboard.press('Escape')
+  await keys.keyboard.press('Enter')
+  await keys.keyboard.press('d')
+  const cancelled = (await keySession()).edits.length
+  const stillOpen = await keys.locator('[data-floor-plan-workspace]').isVisible()
+  report(/Escape cancels/.test(started) && /start a line/.test(await hint.textContent()) && cancelled === 0 && stillOpen, 'Escape and another tool drop a line that was started with the keyboard')
+  await keys.keyboard.press('w')
+  await keys.keyboard.press('Enter')
+  await keys.keyboard.press('Enter')
+  const dot = (await keySession()).edits.length
+  await go(104, 112)
+  await keys.keyboard.press('Enter')
+  await keys.keyboard.press('ArrowDown')
+  await go(170, 112)
+  await keys.keyboard.press('ArrowDown')
+  // The pointer must not move a line that the keyboard is drawing
+  await keys.mouse.move(700, 600)
+  await keys.mouse.move(720, 620)
+  await keys.keyboard.press('Enter')
+  await keys.waitForFunction(() => Object.values(window.__homescape.floorPlan().sessions)[0].rooms.length === 2, null, { timeout: 15_000 }).catch(() => {})
+  await settled()
+  const drawnLine = await keySession(), line = drawnLine.edits[0]
+  report(dot === 0 && drawnLine.rooms === 2 && drawnLine.edits.length === 1 && line.tool === 'wall' && line.from.y === line.to.y && Math.abs(line.to.x * 1200 - 170) < 20 && await focused('[data-floor-plan-overlay]'), `a wall drawn with the keyboard closes a room, snaps like the mouse and keeps the focus (${drawnLine.rooms} rooms)`)
+
+  for (let i = 0; i < 6; i++) await keys.getByTitle('Zoom in', { exact: true }).evaluate(node => node.click())
+  const clear = () => mark.evaluate(node => {
+    const box = node.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2
+    return Boolean(document.elementFromPoint(x, y)?.closest('[data-floor-plan-workspace]'))
+  })
+  const seen = []
+  for (const [x, y] of [[110, 110], [1090, 790]]) {
+    await go(x, y)
+    seen.push(await clear())
+  }
+  report(seen.every(Boolean), `the view follows the cursor and nothing covers it (${seen.join()})`)
+  await keys.getByTitle('Fit to view').evaluate(node => node.click())
+
+  await keys.getByTitle('Select room').click()
+  const box = await plan.boundingBox()
+  await keys.mouse.click(box.x + box.width * .7, box.y + box.height * .5)
+  const withMouse = await mark.count()
+  await keys.keyboard.press('ArrowLeft')
+  const afterArrow = await mark.count()
+  await keys.mouse.click(box.x + box.width * .7, box.y + box.height * .5)
+  report(withMouse === 0 && afterArrow === 1 && await mark.count() === 0, 'the cursor shows only while the keyboard is used')
+
+  // Picking a wall color, then closing and opening the editor
+  if (!await keys.locator('[data-wall-pick]').isVisible()) await keys.locator('[data-reference-plan] [data-guide-step="detect"]').click()
+  if (!await keys.locator('[data-wall-pick]').isVisible()) await keys.getByText('Advanced detection settings', { exact: false }).first().click()
+  await keys.locator('[data-wall-pick]').click()
+  await keys.getByRole('button', { name: 'Return to 3D' }).focus()
+  await keys.keyboard.press('Tab')
+  await focused('[data-floor-plan-overlay]')
+  await go(600, 450)
+  const pickHint = await hint.textContent()
+  await keys.keyboard.press('Enter')
+  await keys.waitForFunction(() => Object.values(window.__homescape.floorPlan().sessions)[0].options.wallHex, null, { timeout: 5000 }).catch(() => {})
+  await settled()
+  report(/use the color here/.test(pickHint) && Boolean((await keySession()).hex), `Enter picks the wall color (${(await keySession()).hex})`)
+
+  await plan.focus()
+  await keys.keyboard.press('Escape')
+  const back = await focused('[data-open-surface]')
+  await keys.keyboard.press('Enter')
+  const inside = await focused('section[aria-label="2D floor plan workspace"]')
+  const stepButton = keys.locator('[data-reference-plan] [data-guide-step="scale"]')
+  await stepButton.focus()
+  await keys.keyboard.press('Enter')
+  await keys.waitForTimeout(300)
+  const kept = await focused('[data-guide-step="scale"]')
+  report(back && inside && kept, `the focus moves into the editor, back to its button, and stays in the side panel when it is there (${[back, inside, kept].join()})`)
+  report(!keyErrors.length, `no errors while using the keyboard ${keyErrors.slice(0, 2).join('; ')}`)
+  await keys.locator('[data-reference-plan] [data-guide-step="detect"]').click()
+
+  // A phone: one row of tools, and the plan between it and the panel
+  await keys.setViewportSize({ width: 390, height: 844 })
+  await keys.waitForTimeout(600)
+  const layout = () => keys.evaluate(() => {
+    const rect = query => document.querySelector(query).getBoundingClientRect()
+    const bar = rect('[data-floor-plan-toolbar]'), view = rect('[data-floor-plan-workspace]'), board = rect('[data-floor-plan-overlay]'), leave = [...document.querySelectorAll('[data-floor-plan-toolbar] > button')].at(-1)
+    const tools = document.querySelector('[data-wheel-row="floor-plan-tools"]'), out = leave.getBoundingClientRect()
+    const shown = (x, y) => Boolean(document.elementFromPoint(x, y)?.closest('[data-floor-plan-workspace]'))
+    return {
+      bar: Math.round(bar.height), scrolls: tools.scrollWidth > tools.clientWidth + 100, leave: leave.contains(document.elementFromPoint(out.x + out.width / 2, out.y + out.height / 2)) && out.right <= innerWidth,
+      apart: view.top >= bar.bottom, fits: board.top >= view.top - 1 && board.bottom <= view.bottom + 1 && board.left >= -1 && board.right <= innerWidth + 1,
+      uncovered: shown(board.left + 4, board.top + 4) && shown(board.right - 4, board.bottom - 4), view: Math.round(view.height),
+    }
+  })
+  await keys.getByTitle('Fit to view').evaluate(node => node.click())
+  await keys.waitForTimeout(300)
+  const small = await layout()
+  await keys.screenshot({ path: 'shots/floor-plan-editor-phone.png' })
+  report(small.bar <= 64 && small.scrolls && small.leave && small.apart, `on a phone the tools are one row, with the way back always in view (${small.bar} px)`)
+  report(small.fits && small.uncovered && small.view > 200, `on a phone neither the tools nor the panel covers the plan (${JSON.stringify(small)})`)
+  await keys.locator('#panel-close-sheet').click()
+  await keys.waitForTimeout(500)
+  const closed = await layout()
+  await keys.locator('#panel-open-sheet').click()
+  await keys.locator('[data-floor-plan-legend]').click()
+  const legend = await keys.getByText('Repaired wall gaps', { exact: true }).evaluate(node => {
+    const rect = node.getBoundingClientRect()
+    return rect.left >= 0 && rect.right <= innerWidth && node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+  })
+  report(closed.view > small.view + 100 && legend, `closing the panel gives its space to the plan, and the legend is not cut off (${small.view} to ${closed.view} px, ${legend})`)
+  await keyContext.close()
+}
+
 // The comparison of a tall plan, which was stretched to the window before
 {
   const tallContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-GB' })
@@ -2170,6 +2427,171 @@ report(afterOpen.length === copies && afterOpen.some(record => record.key === dr
   await tabG.locator('[data-remove-reference="no-copy"]').click()
   await tabG.waitForTimeout(1300)
   report(asksAgain && stillOpen && await planName(tabG) === undefined && !(await records(tabG)).some(record => record.key === draftKey), 'removing without a copy needs another decision')
+}
+
+// Images are stored once, apart from the drafts
+{
+  const open = async (context, url = BASE) => {
+    const tab = await context.newPage()
+    await tab.goto(url)
+    if (url !== BASE) return tab
+    await tab.waitForSelector('body[data-ready="1"]')
+    await tab.evaluate(() => window.__homescape.setMode('edit'))
+    await tab.locator('[data-reference-plan]').waitFor()
+    return tab
+  }
+  /** What is stored, without the images themselves; `change` runs in the same transaction with both stores */
+  const stored = (tab, change = '') => tab.evaluate(source => new Promise((resolve, reject) => {
+    const request = indexedDB.open('homescape-floor-plans')
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const db = request.result
+      const tx = db.transaction(['drafts', 'images'], 'readwrite'), drafts = tx.objectStore('drafts'), images = tx.objectStore('images')
+      if (source) new Function('drafts', 'images', source)(drafts, images)
+      const all = drafts.getAll(), keys = images.getAllKeys(), blobs = images.getAll()
+      tx.oncomplete = () => {
+        db.close()
+        resolve({ version: db.version, drafts: all.result.map(({ key, rev, name, image, source: inline, data }) => ({ key, rev, name, image, inline: inline instanceof Blob, width: data?.plan?.width })), images: keys.result, sizes: blobs.result.map(blob => blob.size) })
+      }
+      tx.onerror = tx.onabort = () => reject(tx.error)
+    }
+  }), change)
+  const setWidth = async (tab, value) => {
+    if (!await tab.locator('#reference-width').isVisible()) await tab.locator('[data-image-next], [data-guide-step="scale"]').first().click()
+    await tab.locator('#reference-width').fill(value)
+    await tab.locator('#reference-width').press('Enter')
+    await tab.waitForTimeout(1300)
+  }
+  const context = await browser.newContext({ locale: 'en-GB' })
+  await context.addInitScript(() => {
+    // How often an image was written
+    window.imageWrites = 0
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === 'images') {
+        if (window.failImages) { this.transaction.abort(); throw new DOMException('full', 'QuotaExceededError') }
+        window.imageWrites++
+      }
+      return put.apply(this, args)
+    }
+  })
+  const tab = await open(context)
+  await tab.getByLabel('Upload reference image').setInputFiles(png)
+  await tab.waitForTimeout(1300)
+  for (const width of ['11 m', '12 m', '13 m']) await setWidth(tab, width)
+  const first = await stored(tab), writes = await tab.evaluate(() => window.imageWrites)
+  await tab.reload()
+  await tab.waitForSelector('body[data-ready="1"]')
+  await tab.evaluate(() => window.__homescape.setMode('edit'))
+  await draftState(tab, 'saved')
+  await setWidth(tab, '14 m')
+  const second = await stored(tab), writesAfter = await tab.evaluate(() => window.imageWrites)
+  report(first.version === 2 && first.drafts.length === 1 && first.images.length === 1 && first.drafts[0].image === first.images[0] && !first.drafts[0].inline && writes === 1 && second.drafts[0].width === 14 && second.images.join() === first.images.join() && writesAfter === 0, `an image is stored once, however often its plan changes, also after a reload (${writes} and ${writesAfter} writes)`)
+
+  // A copy shares the image; it goes with the last one that uses it
+  await tab.locator('[data-remove-reference]').click()
+  await tab.locator('[data-remove-reference]').click()
+  await tab.waitForTimeout(1500)
+  const removed = await stored(tab)
+  await tab.locator('[data-other-drafts] summary').click()
+  await tab.locator('[data-draft-open]').click()
+  await tab.waitForTimeout(1500)
+  const back = await stored(tab)
+  await tab.locator('[data-remove-reference]').click()
+  await tab.locator('[data-remove-reference]').click()
+  await tab.waitForTimeout(1500)
+  if (!await tab.locator('[data-draft-delete]').isVisible()) await tab.locator('[data-other-drafts] summary').click()
+  await tab.locator('[data-draft-delete]').click()
+  await tab.locator('[data-draft-delete]').click()
+  await tab.waitForTimeout(800)
+  const gone = await stored(tab)
+  const shape = state => `${state.drafts.map(draft => draft.key.split(':')[0] === 'removed' ? 'copy' : 'draft').join('+')} ${state.images.length}`
+  report(shape(removed) === 'copy 1' && removed.images.join() === first.images.join() && shape(back) === 'draft 1' && back.images.join() === first.images.join() && shape(gone) === ' 0', `copies share the image, and it is deleted with the last of them (${shape(removed)}; ${shape(back)};${shape(gone)})`)
+  // The sixth copy pushes out the oldest one with its image
+  for (let round = 0; round < 6; round++) {
+    await tab.getByLabel('Upload reference image').setInputFiles({ ...png, name: `copy-${round}.png` })
+    await tab.locator('[data-image-next]').waitFor()
+    await tab.waitForTimeout(1100)
+    await tab.locator('[data-remove-reference]').click()
+    await tab.locator('[data-remove-reference]').click()
+    await tab.waitForTimeout(1300)
+  }
+  const many = await stored(tab)
+  report(many.drafts.length === 5 && many.images.length === 5 && many.drafts.every(draft => many.images.includes(draft.image)) && !many.drafts.some(draft => draft.name === 'copy-0.png'), `old copies leave no images behind (${many.drafts.length} copies, ${many.images.length} images)`)
+
+  // Both or none: without its image a draft is not stored, and it works again afterwards
+  await stored(tab, 'drafts.clear(); images.clear()')
+  await tab.evaluate(() => { window.failImages = true })
+  await tab.getByLabel('Upload reference image').setInputFiles(png)
+  const failed = await draftState(tab, 'failed')
+  const none = await stored(tab)
+  await tab.evaluate(() => { window.failImages = false })
+  await setWidth(tab, '15 m')
+  const recovered = await stored(tab)
+  report(failed && shape(none) === ' 0' && shape(recovered) === 'draft 1' && recovered.drafts[0].width === 15, `a draft and its image are stored together or not at all (${failed}, ${shape(none)}, ${shape(recovered)})`)
+
+  // Another tab removes the image in between: the next save brings it back
+  await stored(tab, 'images.clear()')
+  await setWidth(tab, '16 m')
+  const restored = await stored(tab)
+  report(shape(restored) === 'draft 1' && restored.images[0] === restored.drafts[0].image && restored.sizes[0] > 100, 'a missing image of an open plan is stored again')
+
+  // Without its image a draft cannot be opened, and it is left alone
+  await tab.close()
+  const other = await open(context, `${BASE}favicon.svg`)
+  const before = await stored(other, 'images.clear()')
+  const broken = await open(context)
+  const unreadable = await draftState(broken, 'unreadable')
+  await broken.waitForTimeout(1200)
+  const after = await stored(broken)
+  report(unreadable && after.drafts.length === 1 && after.drafts[0].rev === before.drafts[0].rev, 'a draft without its image is reported and never overwritten')
+  const key = before.drafts[0].key
+  await broken.close()
+
+  // Drafts of the first database version, with the image inside; then one of a later version
+  const rebuild = (version, key, width) => other.evaluate(({ version, key, width }) => new Promise((resolve, reject) => {
+    const remove = indexedDB.deleteDatabase('homescape-floor-plans')
+    remove.onerror = () => reject(remove.error)
+    remove.onsuccess = () => {
+      const request = indexedDB.open('homescape-floor-plans', version)
+      request.onupgradeneeded = () => request.result.createObjectStore('drafts', { keyPath: 'key' })
+      request.onerror = () => reject(request.error)
+      request.onsuccess = async () => {
+        const canvas = document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas')
+        canvas.width = 60; canvas.height = 40
+        canvas.getContext('2d').fillRect(0, 0, 30, 30)
+        const source = await new Promise(done => canvas.toBlob(done, 'image/png'))
+        const plan = { name: 'old.png', aspect: 1.5, width, scaleSource: 'typed', measurements: [], scaleDraft: null, imageDraft: null, cornerDraft: null, step: 'scale', x: 0, z: 0, rotation: 0, opacity: .6, toSource: [1, 0, 0, 0, 1, 0, 0, 0, 1], imageWidth: 60, imageHeight: 40 }
+        const tx = request.result.transaction('drafts', 'readwrite')
+        for (const at of [key, 'removed:old']) tx.objectStore('drafts').put({ key: at, rev: `old-${at}`, updatedAt: 1, name: 'old.png', data: { app: 'homescape-floor-plan', v: 2, plan, session: null }, source })
+        tx.oncomplete = () => { request.result.close(); resolve() }
+        tx.onerror = () => reject(tx.error)
+      }
+    }
+  }), { version, key, width })
+  await rebuild(1, key, 7)
+  const old = await open(context)
+  const openedOld = await draftState(old, 'saved') && await old.evaluate(() => Object.values(window.__homescape.floorPlan().plans)[0]?.width) === 7
+  const untouchedOld = await stored(old)
+  await setWidth(old, '8 m')
+  const converted = await stored(old)
+  const draft = converted.drafts.find(entry => entry.key === key), copy = converted.drafts.find(entry => entry.key === 'removed:old')
+  report(openedOld && untouchedOld.version === 2 && untouchedOld.drafts.every(entry => entry.inline && entry.image === undefined) && draft.width === 8 && !draft.inline && draft.image === converted.images[0] && converted.images.length === 1 && copy.inline && copy.rev === 'old-removed:old', 'older drafts with the image inside still open, change with their next save, and copies stay as they are')
+  await old.close()
+  await rebuild(3, key, 9)
+  const later = await open(context)
+  const unread = await draftState(later, 'unread')
+  await later.getByLabel('Upload reference image').setInputFiles(png).catch(() => {})
+  await later.waitForTimeout(1500)
+  const left = await later.evaluate(() => new Promise(resolve => {
+    const request = indexedDB.open('homescape-floor-plans')
+    request.onsuccess = () => {
+      const all = request.result.transaction('drafts').objectStore('drafts').getAll()
+      all.onsuccess = () => { request.result.close(); resolve(`${request.result.version} ${all.result.map(entry => entry.rev).sort().join()}`) }
+    }
+  }))
+  report(unread && left === `3 old-${key},old-removed:old`, `storage of a later version is never touched (${left.slice(0, 1)})`)
+  await context.close()
 }
 
 // Persistent storage: asked for after an upload, and the risk is named while the browser promised nothing
@@ -2603,6 +3025,12 @@ for (const granted of [false, true]) {
   const levelsBefore = await levels()
   await tab.keyboard.press('Control+z')
   const untouched = await levels() === levelsBefore
+  const inDialog = []
+  for (const key of [...Array(16).fill('Tab'), ...Array(17).fill('Shift+Tab')]) {
+    await tab.keyboard.press(key)
+    inDialog.push(await picker.evaluate(node => node.contains(document.activeElement) && document.activeElement !== node))
+  }
+  report(inDialog.every(Boolean), 'Tab stays in the page choice of a PDF')
   await tab.locator('[data-pdf-next]').click()
   const secondBatch = await drawn(2)
   await tab.keyboard.press('Escape')

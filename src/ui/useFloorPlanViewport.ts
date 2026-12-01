@@ -85,6 +85,18 @@ export function useFloorPlanViewport({ aspect, image, dragPan, onPinch }: Option
     })
   }, [boardHeight])
 
+  /** Moves the view only as far as needed to show a point (normalized), away from its edges and from what covers its top (px) */
+  const reveal = useCallback((point: Point2, top = 0) => {
+    const node = viewport.current
+    if (!node) return
+    setTransform(previous => {
+      const x = previous.x + point.x * BOARD_WIDTH * previous.scale, y = previous.y + point.y * boardHeight * previous.scale
+      const margin = Math.min(60, node.clientWidth / 4, node.clientHeight / 4)
+      const dx = Math.max(0, margin - x) - Math.max(0, x - (node.clientWidth - margin)), dy = Math.max(0, top + margin - y) - Math.max(0, y - (node.clientHeight - margin))
+      return dx || dy ? { ...previous, x: previous.x + dx, y: previous.y + dy } : previous
+    })
+  }, [boardHeight])
+
   useEffect(() => {
     const down = (event: KeyboardEvent) => {
       // Typing in a field (a room name with spaces, a length) keeps its normal keys
@@ -213,6 +225,7 @@ export function useFloorPlanViewport({ aspect, image, dragPan, onPinch }: Option
     fit,
     zoomCenter,
     showArea,
+    reveal,
     /** Style of the board element: the image's proportions under the viewport transform */
     boardStyle: { width: BOARD_WIDTH, height: boardHeight, transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`, transformOrigin: 'top left' },
     handlers: {

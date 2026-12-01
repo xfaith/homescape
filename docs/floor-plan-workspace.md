@@ -108,6 +108,16 @@ Only then is the gap closed, and the pieces at its ends are joined to the walls,
 
 A region that is too small for a room but has such a door is a closet (`PixelDetection.closets`). It does not count as noise when results are ranked.
 
+## Walls drawn as two lines
+
+Many CAD plans draw walls as two thin lines without a filling. The plan type `outlined` (`outlinedWalls`) fills the space between them first (`floorPlanOutlines.ts > fillOutlinedWalls`), so everything after that works as usual. Filled walls and columns in the same plan are kept. Other thin lines are dropped there, so furniture and texts cannot look like walls, but windows and door symbols are still found by their lines.
+
+- A space is filled when lines close it all around, it is 5 to 42 cm wide everywhere, and it is clearly longer than wide.
+- Spaces side by side with only a line in between are stairs, floor boards or windows, never walls (`stacked`). A long wall beside a short strip stays a wall.
+- Furniture with narrow parts stands apart from the walls and goes with `suppressDetachedObjects`. A narrow space that touches a wall can still be taken for one, such as a shelf or the rim of a bathtub.
+
+Filling is itself a guess. This type therefore only comes first when it is clearly better than the others (`FILLED_HANDICAP`). On a plan where several types do equally well, they win.
+
 ## Why a place is no room
 
 With the Select tool, a click on a place that is no room explains why (`explainArea` in `floorPlanGaps.ts`, `FloorPlanAreaAnswer.tsx`). It reads the mask of the last detection, whose colored pixels are exactly the detector's barriers, so nothing is detected again and nothing changes. Answers: the user left the room out (it can be brought back), it is marked as a wall or opening, it is closed but too small, narrow or irregular (`roomProblem`, the same rule as the detector's), it is open at the marked gaps, or it is outside.
@@ -135,8 +145,6 @@ The page stays usable meanwhile, so a result is only used when the image (`id`, 
 - **Your own plans** (`--plans <folder>`): images with their answers marked by hand. Keep plans that belong to others out of the repository.
 
 Drawn plans are tidier than real ones. A change must also not make real plans worse: the first version of the door symbols was much better on drawn plans and worse on real ones, where furniture looked like doors.
-
-Known gap: walls drawn as two thin lines without a filling are not found at all.
 
 ## Wall color
 
@@ -175,6 +183,8 @@ A floor plan is saved in the browser (IndexedDB `homescape-floor-plans`, one dra
 - Each save checks, in the same transaction, that the stored version (`rev`) is the one this tab knows. Otherwise the user chooses between the two versions, and the other one stays as a copy.
 - Data is checked with `readProject` before it is saved too, so nothing is stored that could not be opened again. When you add a field, give it a range that covers every value the app can produce. To change the format, raise `PROJECT_VERSION` and convert older versions when reading. Version 2 stores `toSource` as a projection; version 1 (six numbers) is converted when it is opened. Version 3 adds the room types garage and balcony and `areaId`. Older data is saved as the current version with the next change.
 - Before a floor plan is replaced or removed, a copy of it is stored (`keepBeforeRemoving`, key `removed:`). Replacing makes the copy only after the new file was opened, and replaces nothing when the copy fails. Removing then asks once more whether to go on without a copy. The newest five of these copies stay. Copies from a conflict (`kept:`) are never deleted on their own.
+- Images are stored once, in their own store (`images`), since a draft changes often and its image never does. A draft and its image are always written in one transaction, so storage that runs full leaves neither. The image is only encoded when it is not stored yet. Copies share it. It is deleted only in the transaction that removes its last draft or copy (`dropUnused`, counted with an index). A draft whose image is missing counts as unreadable.
+- Version 1 of the database had the image inside every draft. Such drafts still open and change with their next save; copies stay as they are. Older versions of Homescape cannot open version 2, so they report that drafts cannot be read and write nothing. Raise `DB_VERSION` only when the stores change.
 - A draft is deleted only when its reference is removed (two clicks). A plan that moves to another floor is stored there before its old draft is deleted. Drafts of removed floors and kept copies are under "Other saved drafts".
 
 Browsers may delete stored data, for example when space is low. After an upload, Homescape asks for persistent storage (`requestPersistence`; some browsers ask the user, so never without an upload). The browser can refuse, and the request is not available on pages without HTTPS; the panel then recommends a project file.
@@ -201,7 +211,10 @@ The workspace overlay and the generated preview both use a 1000-unit width and a
 - A click without a drag adds no correction.
 - Detection after Detect rooms or a correction runs after the busy state is painted (`aria-busy` on the workspace); failures are reported in the side panel.
 - Select chooses a detected room and shows its actions next to it. A click anywhere else explains why that place is no room (a drag does not). The explanation is in the bottom corner that hides fewer gaps, and on narrow screens in the side panel.
-- Showing a gap or an entry of the review list centers it in the part of the plan that the toolbar and, on narrow screens, the side panel leave visible.
+- Showing a gap or an entry of the review list centers it in the part of the plan that the toolbar leaves visible.
+- **Without a mouse:** the plan takes the keyboard focus. The arrow keys move a cursor (10 px on the screen, so finer on the plan when zoomed in; five times as far with Shift), and the view follows it. Enter does what a click does there: it selects a room, explains a missing one or picks the wall color. With a drawing tool the first Enter starts a line and the second ends it, with the same snapping as the mouse. Escape, another tool, a click or leaving the plan drops a line that the keyboard started, and the pointer never moves it. The text at the bottom says what Enter does and is announced (`role="status"`). The cursor shows only while the keyboard is used. Space stays the key for panning.
+- **Focus** (`useSurfaceFocus.ts`): a large surface takes the focus only when it would be lost, so work in the side panel goes on. When it closes, the focus goes back to where it was, else to the button that opens it again (`data-open-surface`). The page choice of a PDF keeps Tab inside.
+- **Narrow screens:** the tools are one row that scrolls sideways (`data-wheel-row="floor-plan-tools"`). The way back to 3D stays outside it, and so does the legend, which the row would cut off. The plan takes the space between the tools and the panel and follows the panel's height.
 - Wall, door, wall-opening, window, virtual-boundary and erase strokes are passed to the existing detector.
 - Outdoor boundary strokes are physical enclosure edges. A closed lime boundary creates a detected region classified as a roofless patio by default; its room actions can change it to another type.
 - `Ctrl/Cmd+Z` restores the previous correction snapshot.

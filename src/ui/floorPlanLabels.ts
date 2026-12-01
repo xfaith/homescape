@@ -8,6 +8,7 @@ export const PRESET_LABEL: Record<DetectionPreset, string> = {
   colored: msg('Colored architectural'),
   blueprint: msg('Architectural blueprint'),
   hatched: msg('Hatched architectural blueprint'),
+  outlined: msg('Walls drawn as two lines'),
   furnished: msg('Photorealistic furnished'),
 }
 

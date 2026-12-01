@@ -1,4 +1,4 @@
-import { useMemo, useState, useSyncExternalStore } from 'react'
+import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { t, tn } from '@/i18n'
 import { applyReferenceScale } from '@/model/floorPlanCalibration'
@@ -14,9 +14,9 @@ import { DraftStatusLine, DraftStorageNote, OtherDrafts, SaveProject } from './F
 import { FloorCheck, GuideSteps } from './FloorPlanGuide'
 import { PdfPagePicker } from './PdfPagePicker'
 import { PlanDropZone, PlanIntro, PlanUpload, PlanUploadMessages } from './PlanUpload'
-import { WIDE_PX } from './panelState'
 import { openStep } from './useFloorPlanGuide'
 import { usePlanUpload } from './usePlanUpload'
+import { useWide } from './useWide'
 import { LengthField, UnitPicker } from './LengthField'
 import { ReferenceImageEditor } from './ReferenceImageEditor'
 import { ScaleCalibration } from './ScaleCalibration'
@@ -125,16 +125,10 @@ export function ReferencePlanControls() {
   return planKey ? <FloorPlanControls key={planKey} planKey={planKey} /> : null
 }
 
-const wide = window.matchMedia(`(min-width: ${WIDE_PX}px)`)
-const onWidth = (changed: () => void) => {
-  wide.addEventListener('change', changed)
-  return () => wide.removeEventListener('change', changed)
-}
-
 function FloorPlanControls({ planKey }: { planKey: string }) {
   const night = useNight()
   const upload = usePlanUpload(planKey)
-  const isWide = useSyncExternalStore(onWidth, () => wide.matches)
+  const isWide = useWide()
   const plan = useReferencePlan(s => s.plans[planKey])
   const status = useDraftStatus(s => s.status[planKey])
   const planImage = plan?.image

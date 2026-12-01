@@ -2232,5 +2232,12 @@
  "Click a wall to use its color.": "벽을 클릭하면 그 색상을 사용합니다.",
  "That is the background color. Click inside a wall.": "배경 색상입니다. 벽 안쪽을 클릭하세요.",
  "Using the color picked from the plan": "평면도에서 선택한 색상 사용 중",
- "Helps with gray or colored walls, especially next to darker furniture.": "회색이나 색이 있는 벽에 유용하며, 특히 더 어두운 가구가 옆에 있을 때 도움이 됩니다."
+ "Helps with gray or colored walls, especially next to darker furniture.": "회색이나 색이 있는 벽에 유용하며, 특히 더 어두운 가구가 옆에 있을 때 도움이 됩니다.",
+ "Walls drawn as two lines": "이중선 벽",
+ "Floor plan: move with the arrow keys, faster with Shift, and press Enter": "평면도: 화살표 키로 이동하고(Shift를 누르면 더 빠름) Enter를 누르세요",
+ "Press Enter to use the color here.": "Enter를 누르면 이곳의 색상을 사용합니다.",
+ "{room}: press Enter to select it.": "{room}: Enter를 누르면 선택합니다.",
+ "No room here. Press Enter to see why.": "여기에는 방이 없습니다. Enter를 누르면 이유를 볼 수 있습니다.",
+ "Move to the end and press Enter. Escape cancels.": "끝까지 이동한 뒤 Enter를 누르세요. Escape를 누르면 취소합니다.",
+ "Move with the arrow keys and press Enter to start a line.": "화살표 키로 이동하고 Enter를 눌러 선을 시작하세요."
 }

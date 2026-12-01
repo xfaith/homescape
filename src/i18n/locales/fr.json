@@ -2232,5 +2232,12 @@
  "Click a wall to use its color.": "Cliquez sur un mur pour utiliser sa couleur.",
  "That is the background color. Click inside a wall.": "C'est la couleur du fond. Cliquez à l'intérieur d'un mur.",
  "Using the color picked from the plan": "Couleur choisie sur le plan utilisée",
- "Helps with gray or colored walls, especially next to darker furniture.": "Utile pour les murs gris ou colorés, surtout à côté de meubles plus foncés."
+ "Helps with gray or colored walls, especially next to darker furniture.": "Utile pour les murs gris ou colorés, surtout à côté de meubles plus foncés.",
+ "Walls drawn as two lines": "Murs en double trait",
+ "Floor plan: move with the arrow keys, faster with Shift, and press Enter": "Plan : déplacez-vous avec les flèches, plus vite avec Maj, puis appuyez sur Entrée",
+ "Press Enter to use the color here.": "Appuyez sur Entrée pour utiliser la couleur à cet endroit.",
+ "{room}: press Enter to select it.": "{room} : appuyez sur Entrée pour sélectionner la pièce.",
+ "No room here. Press Enter to see why.": "Il n'y a pas de pièce ici. Appuyez sur Entrée pour savoir pourquoi.",
+ "Move to the end and press Enter. Escape cancels.": "Allez jusqu'à la fin et appuyez sur Entrée. Échap annule.",
+ "Move with the arrow keys and press Enter to start a line.": "Déplacez-vous avec les flèches et appuyez sur Entrée pour commencer une ligne."
 }

@@ -9,6 +9,7 @@ import { FloorCheck, GuideSteps } from './FloorPlanGuide'
 import { PhotoCorners } from './PhotoCorners'
 import { openStep } from './useFloorPlanGuide'
 import { BOARD_WIDTH, isField, normalizedPoint, useFloorPlanViewport } from './useFloorPlanViewport'
+import { useSurfaceFocus } from './useSurfaceFocus'
 
 /** Crop handles: which edges each one moves (-1 left or top, 1 right or bottom) */
 const HANDLES = [
@@ -44,6 +45,7 @@ interface Props {
 /** First step: crop, turn and straighten the uploaded image on the large 2D surface */
 export function ReferenceImageEditor({ planKey, plan, image }: Props) {
   const night = useNight()
+  const surface = useSurfaceFocus<HTMLElement>()
   const hasWork = useFloorPlanEditor(s => Boolean(s.sessions[planKey]?.rooms))
   // Kept with the plan, so looking at another step does not lose it
   const adjustment = plan.imageDraft ?? NO_ADJUSTMENT
@@ -114,7 +116,7 @@ export function ReferenceImageEditor({ planKey, plan, image }: Props) {
   const iconButton = 'grid h-10 w-10 place-items-center rounded-lg border border-line bg-surface'
 
   return (
-    <section data-image-editor data-night={night} className="pointer-events-auto fixed inset-x-0 bottom-0 top-16 z-[45] flex flex-col bg-ground text-ink lg:right-(--panel) lg:z-[26]" aria-label={t('Prepare the image')}>
+    <section ref={surface} tabIndex={-1} style={{ outline: 'none' }} data-image-editor data-night={night} className="pointer-events-auto fixed inset-x-0 bottom-0 top-16 z-[45] flex flex-col bg-ground text-ink lg:right-(--panel) lg:z-[26]" aria-label={t('Prepare the image')}>
       <header className="flex items-center gap-1 border-b border-line bg-card px-3 py-2">
         <strong className="mr-auto min-w-0 truncate px-1 text-sm">{t('Prepare the image')}</strong>
         <button type="button" aria-pressed={panMode} title={`${t('Pan')} (Space)`} aria-label={t('Pan')} onClick={() => setPanMode(value => !value)} className={`grid h-10 w-10 place-items-center rounded-lg border ${panMode ? 'border-brand bg-brand-50 text-brand' : 'border-line bg-surface'}`}><Hand size={15} /></button>

@@ -2232,5 +2232,12 @@
  "Click a wall to use its color.": "किसी दीवार का रंग इस्तेमाल करने के लिए उस पर क्लिक करें।",
  "That is the background color. Click inside a wall.": "यह बैकग्राउंड का रंग है। दीवार के अंदर क्लिक करें।",
  "Using the color picked from the plan": "प्लान से चुना गया रंग इस्तेमाल हो रहा है",
- "Helps with gray or colored walls, especially next to darker furniture.": "ग्रे या रंगीन दीवारों में मदद करता है, खासकर जब पास में गहरे रंग का फ़र्नीचर हो।"
+ "Helps with gray or colored walls, especially next to darker furniture.": "ग्रे या रंगीन दीवारों में मदद करता है, खासकर जब पास में गहरे रंग का फ़र्नीचर हो।",
+ "Walls drawn as two lines": "दो रेखाओं वाली दीवारें",
+ "Floor plan: move with the arrow keys, faster with Shift, and press Enter": "फ़्लोर प्लान: ऐरो कुंजियों से चलें, Shift के साथ तेज़, फिर Enter दबाएँ",
+ "Press Enter to use the color here.": "यहाँ का रंग इस्तेमाल करने के लिए Enter दबाएँ।",
+ "{room}: press Enter to select it.": "{room}: चुनने के लिए Enter दबाएँ।",
+ "No room here. Press Enter to see why.": "यहाँ कोई कमरा नहीं है। कारण देखने के लिए Enter दबाएँ।",
+ "Move to the end and press Enter. Escape cancels.": "आखिर तक जाएँ और Enter दबाएँ। Escape से रद्द होता है।",
+ "Move with the arrow keys and press Enter to start a line.": "ऐरो कुंजियों से चलें और लाइन शुरू करने के लिए Enter दबाएँ।"
 }

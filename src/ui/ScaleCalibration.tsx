@@ -12,6 +12,7 @@ import { GuideSteps } from './FloorPlanGuide'
 import { LengthField, UnitPicker } from './LengthField'
 import { PlanLoupe } from './PlanLoupe'
 import { BOARD_WIDTH, isField, normalizedPoint, useFloorPlanViewport } from './useFloorPlanViewport'
+import { useSurfaceFocus } from './useSurfaceFocus'
 
 /** One color per line, shared by the plan and the list */
 const COLORS = ['#4f46e5', '#db2777', '#0891b2', '#ea580c', '#16a34a']
@@ -57,6 +58,7 @@ function qualityText(fit: CalibrationFit) {
 export function ScaleCalibration({ sessionKey, plan, image, onApply, onCancel }: Props) {
   const units = useUnits()
   const night = useNight()
+  const surface = useSurfaceFocus<HTMLElement>()
   const [lines, setLines] = useState<ScaleMeasurement[]>(plan.scaleDraft ?? plan.measurements)
   const [selected, setSelected] = useState<string | null>(null)
   const [adding, setAdding] = useState(!(plan.scaleDraft ?? plan.measurements).length)
@@ -232,7 +234,7 @@ export function ScaleCalibration({ sessionKey, plan, image, onApply, onCancel }:
   const iconButton = 'grid h-10 w-10 place-items-center rounded-lg border border-line bg-surface'
 
   return (
-    <section data-calibration data-night={night} className="pointer-events-auto fixed inset-x-0 bottom-0 top-16 z-[45] flex flex-col bg-ground text-ink lg:right-(--panel) lg:z-[26]" aria-label={t('Calibrate scale')}>
+    <section ref={surface} tabIndex={-1} style={{ outline: 'none' }} data-calibration data-night={night} className="pointer-events-auto fixed inset-x-0 bottom-0 top-16 z-[45] flex flex-col bg-ground text-ink lg:right-(--panel) lg:z-[26]" aria-label={t('Calibrate scale')}>
       <header className="flex items-center gap-1 border-b border-line bg-card px-3 py-2">
         <strong className="mr-auto min-w-0 truncate px-1 text-sm">{t('Calibrate scale')}</strong>
         <button type="button" aria-pressed={panMode} title={`${t('Pan')} (Space)`} aria-label={t('Pan')} onClick={() => setPanMode(value => !value)} className={`grid h-10 w-10 place-items-center rounded-lg border ${panMode ? 'border-brand bg-brand-50 text-brand' : 'border-line bg-surface'}`}><Hand size={15} /></button>
