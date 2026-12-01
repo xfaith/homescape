@@ -2225,5 +2225,12 @@
  "Pages {first} to {last} of {count}": "Страницы с {first} по {last} из {count}",
  "{name}, page {page}": "{name}, страница {page}",
  "Opening the file…": "Открытие файла…",
- "PNG, JPEG or WebP image, PDF, or a saved project file": "Изображение PNG, JPEG или WebP, PDF или сохранённый файл проекта"
+ "PNG, JPEG or WebP image, PDF, or a saved project file": "Изображение PNG, JPEG или WebP, PDF или сохранённый файл проекта",
+ "In an apartment above the street, patios are generated as terraces with a railing.": "В квартире выше уровня улицы патио создаются как террасы с перилами.",
+ "In an apartment, gardens and lawns are drawn on the street below. For a space on this floor, choose patio or balcony.": "В квартире сады и газоны рисуются внизу, на уровне улицы. Для места на этом этаже выберите патио или балкон.",
+ "Pick wall color from the plan": "Выбрать цвет стен на плане",
+ "Click a wall to use its color.": "Нажмите на стену, чтобы использовать её цвет.",
+ "That is the background color. Click inside a wall.": "Это цвет фона. Нажмите внутри стены.",
+ "Using the color picked from the plan": "Используется цвет, выбранный на плане",
+ "Helps with gray or colored walls, especially next to darker furniture.": "Помогает, если стены серые или цветные, особенно рядом с более тёмной мебелью."
 }

@@ -2225,5 +2225,12 @@
  "Pages {first} to {last} of {count}": "Pagina's {first} tot en met {last} van {count}",
  "{name}, page {page}": "{name}, pagina {page}",
  "Opening the file…": "Bestand wordt geopend…",
- "PNG, JPEG or WebP image, PDF, or a saved project file": "PNG-, JPEG- of WebP-afbeelding, pdf of een opgeslagen projectbestand"
+ "PNG, JPEG or WebP image, PDF, or a saved project file": "PNG-, JPEG- of WebP-afbeelding, pdf of een opgeslagen projectbestand",
+ "In an apartment above the street, patios are generated as terraces with a railing.": "In een appartement boven straatniveau krijgen terrassen een reling.",
+ "In an apartment, gardens and lawns are drawn on the street below. For a space on this floor, choose patio or balcony.": "Bij een appartement worden tuinen en gazons beneden op straatniveau getekend. Kies voor een ruimte op deze verdieping terras of balkon.",
+ "Pick wall color from the plan": "Muurkleur in de plattegrond kiezen",
+ "Click a wall to use its color.": "Klik op een muur om de kleur ervan te gebruiken.",
+ "That is the background color. Click inside a wall.": "Dat is de achtergrondkleur. Klik binnen een muur.",
+ "Using the color picked from the plan": "De in de plattegrond gekozen kleur wordt gebruikt",
+ "Helps with gray or colored walls, especially next to darker furniture.": "Helpt bij grijze of gekleurde muren, vooral naast donkerder meubels."
 }

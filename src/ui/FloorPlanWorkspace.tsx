@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
-import { Eraser, Eye, EyeOff, Focus, Hand, Info, Magnet, MousePointer2, Redo2, SquareDashed, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { Eraser, Eye, EyeOff, Focus, Hand, Info, Magnet, MousePointer2, Pipette, Redo2, SquareDashed, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { msg, t } from '@/i18n'
 import { positive, type Point2 } from '@/model/floorPlanCoordinates'
 import { isOutdoorSpace, spaceOf, type BoundaryEdit, type BoundaryTool, type DetectedRoom } from '@/model/floorPlanDetection'
@@ -50,6 +50,8 @@ interface Props {
   readOnly?: boolean
   /** Part of the plan to show, and to mark unless it is `plain`; a new object shows it again */
   focus: { area: PlanArea; plain?: boolean } | null
+  /** The next click picks the wall color; 'background' after a click beside the walls */
+  picking: 'off' | 'on' | 'background'
   /** Why a clicked place is no room: its area and gaps on the plan, and the explanation */
   asked: { point: Point2; path: string; gaps: PlanGap[]; card: ReactNode } | null
   /** Actions of the selected room, shown next to it */
@@ -59,6 +61,8 @@ interface Props {
   onSnap: (value: boolean) => void
   onShowWalls: (show: boolean) => void
   onSelectRoom: (id: number) => void
+  onPick: (point: Point2) => void
+  onPickCancel: () => void
   /** A place that is no room was clicked */
   onAsk: (point: Point2) => void
   onAskClose: () => void
@@ -73,7 +77,7 @@ const ACTIONS_WIDTH = 256
 /** Corner that the explanation of an area covers, with some space around it */
 const ANSWER_SIZE = { width: 330, height: 440 }
 
-export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom, tool, thicknessM, snap, showWalls, canUndo, canRedo, busy = false, readOnly = false, focus, asked, actions, onTool, onThicknessM, onSnap, onShowWalls, onSelectRoom, onAsk, onAskClose, onBoundary, onUndo, onRedo, onCancel, onReturn }: Props) {
+export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom, tool, thicknessM, snap, showWalls, canUndo, canRedo, busy = false, readOnly = false, focus, picking, asked, actions, onTool, onThicknessM, onSnap, onShowWalls, onSelectRoom, onPick, onPickCancel, onAsk, onAskClose, onBoundary, onUndo, onRedo, onCancel, onReturn }: Props) {
   const units = useUnits()
   // Rendered into the body, outside the app element that carries the theme
   const night = useNight()
@@ -116,8 +120,9 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
         if (key === 'y' || event.shiftKey) onRedo()
         else onUndo()
       } else if (event.key === 'Escape') {
-        // Esc first drops a stroke in progress, then the explanation, then leaves the workspace
+        // Esc first drops a stroke in progress, then picking a color, then the explanation, then leaves the workspace
         if (stroke.current) cancelStroke()
+        else if (picking !== 'off') onPickCancel()
         else if (asked) onAskClose()
         else onReturn()
       } else if (!mod && !event.altKey && rooms !== null && !readOnly) {
@@ -130,7 +135,7 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
     }
     window.addEventListener('keydown', down)
     return () => window.removeEventListener('keydown', down)
-  }, [onReturn, onUndo, onRedo, onTool, onAskClose, asked, cancelStroke, rooms, readOnly, busy, setPanMode])
+  }, [onReturn, onUndo, onRedo, onTool, onAskClose, onPickCancel, picking, asked, cancelStroke, rooms, readOnly, busy, setPanMode])
 
   // The SVG is stretched to the board with preserveAspectRatio="none", so
   // its rendered bounds are the authoritative image coordinate frame.
@@ -160,7 +165,8 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
   }).length
   const answerSide = hidden(true) < hidden(false) ? 'right-5' : 'left-5'
 
-  const drawing = rooms !== null && !readOnly && tool !== 'select' && !panMode
+  const drawing = rooms !== null && !readOnly && tool !== 'select' && !panMode && picking === 'off'
+  const choosing = picking !== 'off' && !panMode && !busy
 
   return (
     <section data-night={night} className="pointer-events-auto fixed inset-0 z-[25] bg-ground/98 text-ink lg:right-(--panel)" aria-label={t('2D floor plan workspace')} aria-busy={busy}>
@@ -214,8 +220,8 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
         {...handlers} onContextMenu={event => event.preventDefault()}>
         <div className="absolute overflow-hidden bg-white shadow-2xl" style={boardStyle}>
           {showImage && <img src={image} alt={t('Reference floor plan')} draggable={false} className="absolute inset-0 h-full w-full select-none" />}
-          {showWalls && wallMask && <img src={wallMask} alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute inset-0 h-full w-full select-none" />}
-          <svg data-floor-plan-overlay className={`absolute inset-0 h-full w-full ${rooms === null || panMode || busy || readOnly ? 'pointer-events-none' : tool === 'select' ? 'cursor-pointer' : 'cursor-crosshair'}`} viewBox={`0 0 1000 ${boardHeight}`} preserveAspectRatio="none"
+          {showWalls && wallMask && !choosing && <img src={wallMask} alt="" aria-hidden="true" draggable={false} className="pointer-events-none absolute inset-0 h-full w-full select-none" />}
+          <svg data-floor-plan-overlay className={`absolute inset-0 h-full w-full ${choosing ? 'cursor-crosshair' : rooms === null || panMode || busy || readOnly ? 'pointer-events-none' : tool === 'select' ? 'cursor-pointer' : 'cursor-crosshair'}`} viewBox={`0 0 1000 ${boardHeight}`} preserveAspectRatio="none"
             onPointerDown={event => {
               if (!drawing || busy || event.button !== 0 || pinch.current) return
               event.stopPropagation()
@@ -247,7 +253,7 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
                 const box = event.currentTarget.getBoundingClientRect()
                 onAsk({ x: (event.clientX - box.left) / positive(box.width), y: (event.clientY - box.top) / positive(box.height) })
               }} />}
-            {showRooms && rooms?.map(room => {
+            {showRooms && !choosing && rooms?.map(room => {
               const selected = selectedRoom === room.id
               const dimmed = selectedRoom !== null && !selected
               const space = spaceOf(room), outdoor = isOutdoorSpace(space)
@@ -276,6 +282,16 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
               <circle data-asked-point cx={asked.point.x * BOARD_WIDTH} cy={asked.point.y * boardHeight} r={5 / transform.scale} fill="#db2777" stroke="white" strokeWidth={2 / transform.scale} />
             </g>}
             {focus && !focus.plain && <rect data-focus-marker pointerEvents="none" x={focus.area.x * BOARD_WIDTH} y={focus.area.y * boardHeight} width={focus.area.width * BOARD_WIDTH} height={focus.area.height * boardHeight} rx={6 / transform.scale} fill="none" stroke="#d97706" strokeWidth={3 / transform.scale} strokeDasharray={`${8 / transform.scale} ${5 / transform.scale}`} />}
+            {/* Over the rooms: a click on one of them picks its color as well */}
+            {choosing && <rect data-pick-area width="1000" height={boardHeight} fill="transparent" className="cursor-crosshair"
+              onPointerDown={event => { pressed.current = { x: event.clientX, y: event.clientY } }}
+              onClick={event => {
+                // A drag that ends here is no click
+                const from = pressed.current
+                if (!from || Math.hypot(event.clientX - from.x, event.clientY - from.y) > 8) return
+                const box = event.currentTarget.getBoundingClientRect()
+                onPick({ x: (event.clientX - box.left) / positive(box.width), y: (event.clientY - box.top) / positive(box.height) })
+              }} />}
             {draft && <line pointerEvents="none" x1={draft.from.x * 1000} y1={draft.from.y * boardHeight} x2={draft.to.x * 1000} y2={draft.to.y * boardHeight} stroke={colors[draft.tool]} strokeWidth={Math.max(2, draft.thicknessM / positive(plan.width) * 1000)} strokeLinecap="round" strokeOpacity={0.85} strokeDasharray={draft.tool === 'erase' ? '8 4' : undefined} />}
           </svg>
         </div>
@@ -283,7 +299,10 @@ export function FloorPlanWorkspace({ plan, image, wallMask, rooms, selectedRoom,
           {t('Detecting rooms…')}
           <button type="button" data-workspace-cancel onClick={onCancel} className="min-h-9 rounded-full border border-line px-3">{t('Cancel')}</button>
         </div>}
-        {rooms === null && !busy && <p className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-xl bg-card/95 px-4 py-3 text-sm text-ink-2 shadow">{t('Run Detect rooms in the side panel to start correcting walls, doors and windows.')}</p>}
+        {picking !== 'off' && <p role="status" data-pick-hint={picking} className="pointer-events-none absolute bottom-14 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full bg-brand px-4 py-2 text-xs font-semibold text-white shadow">
+          <Pipette size={14} className="shrink-0" />{picking === 'background' ? t('That is the background color. Click inside a wall.') : t('Click a wall to use its color.')}
+        </p>}
+        {rooms === null && !busy && picking === 'off' && <p className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-xl bg-card/95 px-4 py-3 text-sm text-ink-2 shadow">{t('Run Detect rooms in the side panel to start correcting walls, doors and windows.')}</p>}
         {tool === 'outdoor' && <p className="pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 rounded-full bg-lime-100/95 px-4 py-2 text-xs text-lime-950 shadow">{t('Trace a closed outdoor boundary. The enclosed region defaults to a roofless patio; select it to change it to garden or lawn.')}</p>}
         <p className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full bg-card/90 px-4 py-2 text-xs text-ink-2 shadow">{t('Wheel or pinch to zoom · drag with the hand tool, middle button or Space to pan')}</p>
       </div>

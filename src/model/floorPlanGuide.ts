@@ -13,6 +13,9 @@ const HISTORY = 12
 export const sameOptions = (a: DetectionOptions, b: DetectionOptions) =>
   [...new Set([...Object.keys(a), ...Object.keys(b)])].every(key => (a[key as keyof DetectionOptions] ?? false) === (b[key as keyof DetectionOptions] ?? false))
 
+/** The settings that describe the image, not the plan type: they stay when the type changes */
+export const imageOptions = ({ wallColor, wallHex }: DetectionOptions): Pick<DetectionOptions, 'wallColor' | 'wallHex'> => ({ ...(wallColor && { wallColor }), ...(wallHex && { wallHex }) })
+
 export type OutdatedReason = 'image' | 'scale' | 'settings'
 
 /** Why the detected rooms no longer match the image, the scale or the settings; empty when they do */

@@ -19,6 +19,11 @@ const MIN_SHARE_OF_BEST = 0.7
 /** Deepest wall a door is looked for in, and how much of a door must be seen (m) */
 const DOOR_DEPTH = 0.5
 const MIN_DOOR = 0.4
+/** No wall is this thick in both directions (m): such a block is furniture that was taken for a wall */
+const BLOCK = 0.5
+/** How much a result loses for each share of its walls that is the inside of such blocks, up to this share */
+const BLOCK_WEIGHT = 0.5
+const MAX_BLOCKS = 0.3
 
 const surrounds = (frame: DetectedRoom, room: DetectedRoom) =>
   room.x > frame.x + FRAME_GAP && room.y > frame.y + FRAME_GAP && room.x + room.width < frame.x + frame.width - FRAME_GAP && room.y + room.height < frame.y + frame.height - FRAME_GAP
@@ -32,9 +37,11 @@ export interface DetectionMeasures {
   wallShare: number
   /** Share of the wall pixels that belong to the largest connected wall */
   continuity: number
+  /** Share of the wall pixels around which everything is wall, farther than walls are thick */
+  blocks: number
   /** How rectangular the rooms are, weighted by area */
   fill: number
-  /** Share of regions that are tiny or were left out */
+  /** Share of regions that are tiny or were left out, without closets that have a door */
   noise: number
   /** One region goes all the way around the others: the frame of the page, not a room */
   framed: boolean
@@ -43,7 +50,7 @@ export interface DetectionMeasures {
 }
 
 /** Measures of one result; runs where the detection ran, since it looks at every pixel */
-export function measureDetection({ rooms, mask, width, height, skippedAt, widthM }: PixelDetection): DetectionMeasures {
+export function measureDetection({ rooms, mask, width, height, skippedAt, closets = 0, widthM }: PixelDetection): DetectionMeasures {
   const total = width * height
   const queue = new Int32Array(total)
   const seen = new Uint8Array(total)
@@ -77,6 +84,22 @@ export function measureDetection({ rooms, mask, width, height, skippedAt, widthM
     walls++
     if (!seen[i]) connected = Math.max(connected, flood(i, true))
   }
+  // Wall pixels around, counted over squares
+  const sums = new Int32Array((width + 1) * (height + 1))
+  for (let y = 0; y < height; y++) {
+    for (let x = 0, row = 0; x < width; x++) {
+      if (wall(y * width + x)) row++
+      sums[(y + 1) * (width + 1) + x + 1] = sums[y * (width + 1) + x + 1] + row
+    }
+  }
+  const half = Math.max(2, Math.round((BLOCK / 2) * (width / widthM))), square = (2 * half + 1) ** 2
+  let solid = 0
+  for (let y = half; y < height - half; y++) {
+    for (let x = half; x < width - half; x++) {
+      const top = (y - half) * (width + 1), bottom = (y + half + 1) * (width + 1)
+      if (sums[bottom + x + half + 1] - sums[top + x + half + 1] - sums[bottom + x - half] + sums[top + x - half] === square) solid++
+    }
+  }
   // Door cells next to a room, up to the depth of a wall away; one door wide enough to walk through is enough
   const meters = widthM / width
   const depth = Math.ceil(DOOR_DEPTH / meters)
@@ -107,7 +130,7 @@ export function measureDetection({ rooms, mask, width, height, skippedAt, widthM
   const pixelArea = meters ** 2
   const enclosed = total - outside
   const roomArea = rooms.reduce((sum, room) => sum + room.area, 0)
-  const regions = rooms.length + skippedAt.length
+  const regions = rooms.length + skippedAt.length - closets
   const share = (area: number) => (enclosed ? area / pixelArea / enclosed : 0)
   return {
     rooms: rooms.length,
@@ -115,8 +138,9 @@ export function measureDetection({ rooms, mask, width, height, skippedAt, widthM
     roomShare: share(roomArea),
     wallShare: enclosed ? walls / enclosed : 0,
     continuity: walls ? connected / walls : 0,
+    blocks: walls ? solid / walls : 0,
     fill: roomArea ? rooms.reduce((sum, room) => sum + room.area * Math.min(1, room.confidence), 0) / roomArea : 0,
-    noise: regions ? (skippedAt.length + rooms.filter(room => room.area < TINY_ROOM).length) / regions : 1,
+    noise: regions ? (skippedAt.length - closets + rooms.filter(room => room.area < TINY_ROOM).length) / regions : 1,
     framed: rooms.some(room => rooms.length > 1 && rooms.every(other => other === room || surrounds(room, other))),
     access: rooms.length ? rooms.filter(room => hasDoor(room)).length / rooms.length : 0,
   }
@@ -130,7 +154,8 @@ export function scoreDetection(m: DetectionMeasures, reference: number): number 
   const complete = reference ? Math.min(1, m.enclosed / reference) : 0
   const thin = m.wallShare <= 0.35 ? 1 : Math.max(0, 1 - (m.wallShare - 0.35) * 3)
   const frame = m.framed ? 0.6 : 1
-  return plausible * frame * (0.28 * complete + 0.18 * Math.min(1, m.roomShare / 0.8) + 0.12 * m.continuity + 0.12 * m.fill + 0.1 * thin + 0.1 * (1 - m.noise) + 0.1 * m.access)
+  const blocks = 1 - BLOCK_WEIGHT * Math.min(MAX_BLOCKS, m.blocks)
+  return plausible * frame * blocks * (0.28 * complete + 0.18 * Math.min(1, m.roomShare / 0.8) + 0.12 * m.continuity + 0.12 * m.fill + 0.1 * thin + 0.1 * (1 - m.noise) + 0.1 * m.access)
 }
 
 /**

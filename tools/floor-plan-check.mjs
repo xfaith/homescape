@@ -1,6 +1,7 @@
 // Coordinate regression checks for the 2D workspace. `npm run dev` must be running first.
 import { chromium } from 'playwright'
 import { drawSample, sampleAccuracy, SAMPLE_STYLES } from './floor-plan-samples.mjs'
+import { drawRandomPlan, scorePlan } from './floor-plan-set.mjs'
 import { hostilePdf, hugePicturePdf, japanesePdf, lockedPdf, makePdf, planPage, scannedPdf } from './floor-plan-pdf.mjs'
 
 const BASE = process.env.HOMESCAPE_URL ?? 'http://localhost:5190/'
@@ -13,7 +14,7 @@ const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsa
 const page = await browser.newPage()
 await page.goto(BASE)
 
-const results = await page.evaluate(async ({ styles, drawSource, accuracySource }) => {
+const results = await page.evaluate(async ({ styles, drawSource, accuracySource, randomSource, scoreSource }) => {
   const drawSample = new Function(`return ${drawSource}`)()
   const sampleAccuracy = new Function(`return ${accuracySource}`)()
   const m = await import('/src/model/floorPlanCoordinates.ts')
@@ -38,6 +39,8 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   const planAreas = await import('/src/model/floorPlanAreas.ts')
   const planLines = await import('/src/model/floorPlanLines.ts')
   const planSample = await import('/src/model/floorPlanSample.ts')
+  const planDoors = await import('/src/model/floorPlanDoors.ts')
+  const wallColors = await import('/src/model/floorPlanWallColor.ts')
   const geometryModel = await import('/src/model/geometry.ts')
   const projects = await import('/src/model/floorPlanProject.ts')
   const near = (a, b, epsilon = 1e-9) => Math.abs(a - b) <= epsilon
@@ -390,6 +393,7 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
     'flat transform': c => { c.plan.toSource = [0, 0, 0, 0, 0, 0, 0, 0, 1] },
     'view behind the horizon': c => { c.plan.toSource = [1, 0, 0, 0, 1, 0, -2, 0, 1] },
     'three corners': c => { c.plan.cornerDraft.pop() },
+    'picked color that is none': c => { c.session.options.wallHex = 'url(x)' },
     'unknown wall color': c => { c.session.options.wallColor = 'red' },
     'short transform': c => { c.plan.toSource = [1, 0] },
     'mirror that is no switch': c => { c.plan.imageDraft = { mirror: 'yes', turns: 0, angle: 0, crop: { x: 0, y: 0, w: 1, h: 1 } } },
@@ -492,6 +496,120 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   const blueInput = detection.readDetectionInput({ image: blue.canvas, width: blue.widthM })
   const withColor = color => sampleAccuracy(blue.rooms, detection.detectPixels(blueInput, { ...detection.DETECTION_PRESETS.detailed, wallColor: color }).rooms)
   check(withColor('light') === 1 && withColor('dark') < .5, 'the wall color can be set by hand')
+
+  // Door symbols. 8 x 5 m at 80 px/m: two rooms with a gap in the wall between them (x 4 m), drawn in different ways.
+  {
+    const px = 80
+    const draw = ({ from = 2, to = 3.2, arc = '', color = '#222', floor = null, extra = null }) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 9 * px; canvas.height = 6 * px
+      const g = canvas.getContext('2d', { willReadFrequently: true })
+      g.fillStyle = '#fff'; g.fillRect(0, 0, canvas.width, canvas.height)
+      g.scale(px, px); g.translate(.5, .5)
+      if (floor) floor(g)
+      g.fillStyle = '#111'
+      for (const wall of [[0, 0, 8, .2], [0, 4.8, 8, .2], [0, 0, .2, 5], [7.8, 0, .2, 5], [3.94, 0, .12, from], [3.94, to, .12, 5 - to]]) g.fillRect(...wall)
+      g.strokeStyle = color; g.lineWidth = .02
+      const size = to - from
+      const leaf = (hinge, length, direction) => {
+        g.beginPath(); g.moveTo(4.06, hinge); g.lineTo(4.06 + length, hinge)
+        if (arc !== 'leaf') g.arc(4.06, hinge, length, 0, direction * Math.PI / 2, direction < 0)
+        g.stroke()
+      }
+      if (arc === 'double') { leaf(from, size / 2, 1); leaf(to, size / 2, -1) }
+      else if (arc) leaf(arc === 'up' ? to : from, arc === 'wrong size' ? size * .6 : size, arc === 'up' ? -1 : 1)
+      if (extra) { g.fillStyle = '#111'; extra(g) }
+      return canvas
+    }
+    const found = (options, edits = [], preset = 'detailed') => detection.detectPixels(detection.readDetectionInput({ image: draw(options), width: 9 }), detection.DETECTION_PRESETS[preset], edits)
+    const count = (...args) => found(...args).rooms.length
+    const proof = [count({ arc: 'down' }), count({ arc: 'up' }), count({ arc: 'down', color: '#aaa' }), count({ arc: 'double', from: 1.5, to: 3.3 })]
+    const none = [count({}), count({ arc: 'wrong size' }), count({ arc: 'leaf' }), count({ arc: 'down', from: 1, to: 2.8 })]
+    check(proof.join() === '2,2,2,2' && none.join() === '1,1,1,1', `a wide gap is a door only with a symbol that fits it: arc and leaf, also pale or with two leaves (${proof}; ${none})`)
+    // Only 25 cm of wall between the corner and the door
+    const corner = { from: .45, to: 1.35 }
+    check(count({ ...corner, arc: 'down' }) === 2 && count({ ...corner, arc: 'up' }) === 2 && count(corner) === 1, 'a short piece of wall beside a corner belongs to its door')
+    const boards = g => { g.strokeStyle = '#777'; g.lineWidth = .015; for (let y = .25; y < 4.8; y += .06) { g.beginPath(); g.moveTo(.2, y); g.lineTo(7.8, y); g.stroke() } for (let x = .3; x < 7.8; x += .06) { g.beginPath(); g.moveTo(x, .2); g.lineTo(x, 4.8); g.stroke() } }
+    // The door finder alone: parallel lines in a gap can also look like a window to the scanner
+    const symbols = options => {
+      const { pixels, width, height } = detection.readDetectionInput({ image: draw(options), width: 9 })
+      const total = width * height, empty = () => new Uint8Array(total)
+      const gray = Float32Array.from({ length: total }, (_, i) => pixels[i * 4]), body = Uint8Array.from(gray, value => (value < 60 ? 1 : 0))
+      return planDoors.closeDoors({ width, height, metersPerPixel: 9 / width, barrier: body.slice(), structural: body.slice(), windows: empty(), doorways: empty(), repairs: empty(), manual: null, radius: 2 }, { gray, body }).reduce((sum, value) => sum + value, 0)
+    }
+    check(symbols({ arc: 'down' }) > 500 && symbols({ floor: boards }) === 0 && symbols({}) === 0, `lines everywhere are no door symbol (${symbols({ arc: 'down' })}, ${symbols({ floor: boards })})`)
+    // A gap between a free standing cabinet and a wall, with a round table in it, must not split the room
+    const furniture = g => { g.fillRect(1.2, 2, .6, .5); g.lineWidth = .02; g.strokeStyle = '#222'; g.beginPath(); g.moveTo(1.2, 2.5); g.lineTo(1.2, 3.5); g.arc(1.2, 2.5, 1, Math.PI / 2, Math.PI); g.stroke() }
+    check(count({ arc: 'down', extra: furniture }) === 2, 'furniture beside a wall is no door, whatever is drawn next to it')
+    const erase = [{ tool: 'erase', from: { x: 4.5 / 9, y: 2.6 / 6 }, to: { x: 4.5 / 9, y: 3.6 / 6 }, thicknessM: .3 }]
+    check(count({ arc: 'down' }, erase) === 1, 'an erased door stays open')
+    const door = found({ arc: 'down' })
+    const orange = [...Array(door.width * door.height).keys()].filter(i => door.mask[i * 4] === 249 && door.mask[i * 4 + 1] === 115)
+    const ys = orange.map(i => Math.floor(i / door.width) * 6 / door.height - .5)
+    check(orange.length > 0 && near(Math.min(...ys), 2, .06) && near(Math.max(...ys), 3.2, .06), `the door fills exactly its gap (${Math.min(...ys).toFixed(2)} to ${Math.max(...ys).toFixed(2)} m)`)
+
+    // Ranking: a closet with a door is no mistake, and blocks thicker than walls are furniture
+    const closet = withDoor => found({ arc: 'down', extra: g => {
+      g.fillRect(.2, 3.6, 1.3, .1); g.fillRect(1.4, 3.6, .1, .15); g.fillRect(1.4, 4.65, .1, .15)
+      if (!withDoor) return g.fillRect(1.4, 3.7, .1, 1)
+      g.strokeStyle = '#222'; g.lineWidth = .02
+      g.beginPath(); g.moveTo(1.5, 3.75); g.lineTo(2.4, 3.75); g.arc(1.5, 3.75, .9, 0, Math.PI / 2); g.stroke()
+    } })
+    const open = closet(true), shut = closet(false)
+    check(open.skippedAt.length === 1 && open.closets === 1 && auto.measureDetection(open).noise === 0 && shut.skippedAt.length === 1 && shut.closets === 0 && auto.measureDetection(shut).noise > 0, `a small space with a door is a closet, not noise (${open.closets}, ${shut.closets})`)
+    const clean = auto.measureDetection(found({ arc: 'down' })), blocky = auto.measureDetection(found({ arc: 'down', extra: g => g.fillRect(.2, 1, 1, 1.6) }))
+    check(clean.blocks === 0 && blocky.blocks > .02 && auto.scoreDetection(clean, clean.enclosed) > auto.scoreDetection({ ...clean, blocks: blocky.blocks }, clean.enclosed), `walls are never as thick as furniture (${clean.blocks}, ${blocky.blocks.toFixed(2)})`)
+  }
+
+  // Walls by a picked color: gray walls, and black furniture that would join two of them
+  {
+    const gray = document.createElement('canvas')
+    gray.width = 800; gray.height = 600
+    const g = gray.getContext('2d', { willReadFrequently: true })
+    g.fillStyle = '#fff'; g.fillRect(0, 0, 800, 600)
+    g.fillStyle = '#9aa0a6'
+    for (const wall of [[50, 50, 700, 20], [50, 530, 700, 20], [50, 50, 20, 500], [730, 50, 20, 500], [390, 50, 14, 480]]) g.fillRect(...wall)
+    g.fillStyle = '#16181b'
+    g.fillRect(70, 280, 320, 60)
+    const input = detection.readDetectionInput({ image: gray, width: 10 })
+    const rooms = options => detection.detectPixels(input, { ...detection.DETECTION_PRESETS.blueprint, ...options }).rooms.length
+    const picked = wallColors.pickWallColor(gray, { x: 60 / 800, y: .5 }), paper = wallColors.pickWallColor(gray, { x: .3, y: .3 })
+    check(picked === '#9aa0a6' && paper === '#ffffff' && wallColors.pickWallColor(gray, { x: 1.2, y: .5 }) === null, `the color under the pointer is picked (${picked}, ${paper})`)
+    check(rooms({ wallHex: picked }) === 2 && rooms({}) === 3, `with a picked wall color darker furniture is no wall (${rooms({ wallHex: picked })}, else ${rooms({})})`)
+    check(wallColors.colorDistance(wallColors.hexToRgb(paper), polarity.imageBackground(gray).color) < wallColors.MIN_CONTRAST && wallColors.colorDistance(wallColors.hexToRgb(picked), polarity.imageBackground(gray).color) > wallColors.MIN_CONTRAST, 'the background is told apart from a wall')
+    const kept = guide.imageOptions({ ...detection.DETECTION_PRESETS.simple, wallHex: picked })
+    check(JSON.stringify(kept) === `{"wallHex":"${picked}"}` && !guide.sameOptions({ ...blank.options, wallHex: picked }, blank.options), 'a picked color stays with the image and marks an older result')
+    const colored = await projects.readProjectFile(await projects.projectFile(projectPlan, { ...projectSession, options: { ...projectSession.options, wallHex: picked } }))
+    check(colored.session.options.wallHex === picked && !('wallHex' in reopened.session.options), 'a project file keeps the picked color')
+  }
+
+  // The random plans of the bench: always the same ones, with answers that fit the drawing
+  {
+    const drawRandom = new Function(`return ${randomSource}`)(), score = new Function(`return ${scoreSource}`)()
+    const print = ({ canvas, labels, doors, windows }) => {
+      const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+      let hash = 0
+      for (let i = 0; i < data.length; i += 5) hash = (Math.imul(hash, 31) + data[i]) | 0
+      for (const label of labels) hash = (Math.imul(hash, 31) + label) | 0
+      return `${hash} ${doors.join()} ${windows.join()}`
+    }
+    let changed = 0, unfit = 0, same = new Set()
+    for (const seed of [1, 2, 3, 5, 8, 13, 21, 34]) {
+      const first = drawRandom(seed)
+      if (print(first) !== print(drawRandom(seed))) changed++
+      same.add(print(first))
+      // The answers themselves as a result have to get the full score
+      const rows = first.labels.length / first.size
+      const runs = Array.from({ length: first.rooms }, () => [])
+      for (let y = 0; y < rows; y++) for (let x = 0; x < first.size; x++) { const label = first.labels[y * first.size + x]; if (label) runs[label - 1].push([x / first.size * 1000, y / rows * 1000, 1000 / first.size, 1000 / rows]) }
+      const aspect = first.canvas.width / first.canvas.height
+      const items = [...first.doors.map(([x, y]) => ({ kind: 'door', x, y })), ...first.windows.map(([x, y]) => ({ kind: 'window', x, y }))]
+      const full = score(first, runs, items, first.widthM, aspect), empty = score(first, [], [], first.widthM, aspect), swapped = score(first, runs, items.map(item => ({ ...item, kind: item.kind === 'door' ? 'window' : 'door' })), first.widthM, aspect)
+      if (!(full.rooms.right === first.rooms && full.rooms.overlap > .999 && !full.rooms.extra && full.doors.right === first.doors.length && !full.doors.wrong && full.windows.right === first.windows.length && !full.windows.wrong
+        && empty.rooms.right === 0 && empty.doors.right === 0 && swapped.doors.right < first.doors.length && first.rooms >= 4 && first.doors.length >= first.rooms - 1)) unfit++
+    }
+    check(!changed && !unfit && same.size === 8, `random test plans are always drawn the same, and their answers score in full (${changed} changed, ${unfit} do not fit, ${same.size} different)`)
+  }
   const tones = value => { const data = new Uint8ClampedArray(4000); for (let i = 0; i < 1000; i++) data.set(value(i), i * 4); return polarity.analyzeBackground(data) }
   check(!tones(() => [0, 0, 0, 255]).dark && !tones(() => [255, 255, 255, 255]).dark && !tones(i => [i % 256, i % 256, i % 256, 255]).dark && tones(i => i % 20 ? [20, 60, 160, 255] : [240, 240, 255, 255]).dark && !polarity.analyzeBackground(new Uint8ClampedArray(0)).dark, 'plain, gray and empty images are not taken for light on dark')
   const bluePaper = imageModel.renderImage(blue.canvas, imageModel.adjustmentMatrix(4 / 3, { turns: 0, angle: 20, crop: whole }), 800, 700)
@@ -781,6 +899,11 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
     const patio = build(faces.map(([x, y, w, h], index) => box(index + 1, x, y, w, h, index ? {} : { spaceType: 'garden' }))).rooms
     check(edges(patio[0])[0] === 1030 && edges(patio[0])[2] === 4460, `an outdoor space ends where it was drawn (${edges(patio[0])})`)
 
+    const apartment = { width: metres, aspect: 1, x: 0, z: 0, rotation: 0 }
+    const kinds = aboveStreet => ['patio', 'garden', 'lawn', 'balcony', 'indoor'].map(spaceType => importer.buildFloorPlanImport(apartment, [{ ...rooms[0], spaceType }], wallMask, { doors: false, windows: false, aboveStreet }).rooms[0])
+      .map(room => `${room.type ?? 'room'} ${room.floor}`).join()
+    check(kinds(false) === 'garden paving,garden grass,garden grass,balcony deck,room wood' && kinds(true) === 'terrace paving,garden grass,garden grass,balcony deck,room wood', `in a flat above the street a patio becomes a terrace, so it stays on its floor (${kinds(true)})`)
+
     // Two walls 14 cm apart on one grid line, with a hall between them: each gets its own place
     const apart = [[100, 100, 300, 300], [410, 100, 390, 300], [100, 410, 700, 100], [100, 520, 314, 300], [424, 520, 376, 300]]
     const apartMask = new ImageData(pixels, pixels)
@@ -842,7 +965,7 @@ const results = await page.evaluate(async ({ styles, drawSource, accuracySource 
   importer.fitDoorSwingCombination(hall, [], many)
   check(performance.now() - started < 3000, 'door swing search is bounded on plans with many doors')
   return checks
-}, { styles: SAMPLE_STYLES, drawSource: drawSample.toString(), accuracySource: sampleAccuracy.toString() })
+}, { styles: SAMPLE_STYLES, randomSource: drawRandomPlan.toString(), scoreSource: scorePlan.toString(), drawSource: drawSample.toString(), accuracySource: sampleAccuracy.toString() })
 
 for (const result of results) {
   if (!result.condition) failures += 1
@@ -2132,7 +2255,107 @@ for (const granted of [false, true]) {
     return state.layout.levels.find(level => level.id === state.levelId).rooms.map(room => [room.name, room.type ?? 'room', room.floor, room.areaId].join(' ')).join('; ')
   })
   report(made === 'Garage garage concrete car; Bathroom room tile den', `generated rooms are linked to their areas (${made})`)
+
+  // The same plan in a flat: above the street a patio has to stay up there, and the preview follows the building floor
+  const inFlat = []
+  await tab.evaluate(() => {
+    const s = window.__homescape.getState().layout
+    s.setLayout({ ...s.layout, apartment: { floor: 0 }, levels: s.layout.levels.slice(0, 1) })
+    s.setLayout({ ...window.__homescape.getState().layout.layout, levels: window.__homescape.getState().layout.layout.levels.map(level => ({ ...level, rooms: [], items: [] })) })
+  })
+  const flatKey = await tab.evaluate(() => Object.keys(window.__homescape.floorPlan().plans)[0])
+  const ownLevel = await tab.evaluate(key => {
+    const s = window.__homescape.getState().layout, id = key.slice(key.indexOf(':') + 1)
+    s.setLayout({ ...s.layout, levels: s.layout.levels.map((level, index) => index ? level : { ...level, id }) })
+    s.setLevel(id)
+    return id
+  }, flatKey)
+  await tab.locator('[data-reference-plan] [data-guide-step="review"]').click()
+  await nameRoom(0, 'Patio')
+  for (const floor of [0, 3]) {
+    await tab.evaluate(value => window.__homescape.getState().layout.setApartment({ floor: value }), floor)
+    await tab.waitForTimeout(200)
+    const cleared = await tab.getByRole('button', { name: 'Generate 3D floor plan' }).count() === 0
+    const hint = await panel.locator('[data-space-hint]').textContent()
+    await tab.getByRole('button', { name: 'Preview 3D floor plan' }).first().click()
+    await tab.getByRole('button', { name: 'Generate 3D floor plan' }).waitFor()
+    inFlat.push(`${floor} ${cleared} ${/terraces/.test(hint)}`)
+  }
+  await tab.getByRole('button', { name: 'Generate 3D floor plan' }).click()
+  await tab.waitForTimeout(300)
+  const patio = await tab.evaluate(id => window.__homescape.getState().layout.layout.levels.find(level => level.id === id).rooms.find(room => room.name === 'Patio')?.type, ownLevel)
+  report(inFlat.join() === '0 true false,3 true true' && patio === 'terrace', `in an apartment the patio follows the building floor (${inFlat}; ${patio})`)
   await areaContext.close()
+}
+
+// Picking the wall color on the plan, before and after rooms were detected
+{
+  const colorContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-GB' })
+  const tab = await colorContext.newPage()
+  const problems = []
+  tab.on('pageerror', error => problems.push(error.message))
+  await tab.goto(BASE)
+  await tab.waitForSelector('body[data-ready="1"]')
+  await tab.evaluate(() => {
+    window.__homescape.setMode('edit')
+    window.__homescape.getState().layout.addLevel({})
+  })
+  const plan = Buffer.from(await tab.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 800; canvas.height = 600
+    const g = canvas.getContext('2d')
+    g.fillStyle = '#fff'; g.fillRect(0, 0, 800, 600)
+    g.fillStyle = '#9aa0a6'
+    for (const wall of [[50, 50, 700, 20], [50, 530, 700, 20], [50, 50, 20, 500], [730, 50, 20, 500], [390, 50, 14, 480]]) g.fillRect(...wall)
+    g.fillStyle = '#16181b'
+    g.fillRect(70, 280, 320, 60)
+    return canvas.toDataURL('image/png').split(',')[1]
+  }), 'base64')
+  await tab.getByLabel('Upload reference image').setInputFiles({ name: 'gray.png', mimeType: 'image/png', buffer: plan })
+  await tab.locator('[data-image-next]').click()
+  await tab.locator('#reference-width').fill('10 m')
+  await tab.locator('#reference-width').press('Enter')
+  await tab.locator('[data-continue-detect]').click()
+  await tab.locator('[data-plan-type="blueprint"]').click()
+  const pick = tab.locator('[data-wall-pick]')
+  const session = () => tab.evaluate(() => {
+    const entry = Object.values(window.__homescape.floorPlan().sessions)[0]
+    return { hex: entry?.options.wallHex ?? '', rooms: entry?.rooms?.length ?? -1, open: Object.values(window.__homescape.floorPlan().plans)[0].open }
+  })
+  const clickPlan = async (x, y) => {
+    const box = await tab.locator('[data-floor-plan-overlay]').boundingBox()
+    await tab.mouse.click(box.x + box.width * x, box.y + box.height * y)
+    await tab.waitForTimeout(150)
+  }
+  await pick.click()
+  const hint = tab.locator('[data-pick-hint]')
+  await hint.waitFor()
+  await tab.keyboard.press('Escape')
+  await tab.waitForTimeout(150)
+  const escaped = await hint.count() === 0 && (await session()).open
+  await pick.click()
+  await clickPlan(.3, .3)
+  const refused = await hint.getAttribute('data-pick-hint') === 'background' && (await session()).hex === ''
+  await tab.screenshot({ path: 'shots/floor-plan-pick.png' })
+  await clickPlan(60 / 800, .4)
+  const chosen = (await session()).hex
+  report(escaped && refused && chosen === '#9aa0a6' && await hint.count() === 0 && await pick.getAttribute('data-wall-pick') === chosen && await tab.locator('[data-wall-color][aria-pressed="true"]').count() === 0, `a click on a wall picks its color; Escape stops, and the background is refused (${chosen})`)
+  await tab.locator('[data-detect]').click()
+  await tab.waitForFunction(() => Object.values(window.__homescape.floorPlan().sessions)[0]?.rooms?.length > 0)
+  const withColor = (await session()).rooms
+  // Another type keeps it, and a click on a room picks a color instead of selecting the room
+  await tab.locator('[data-plan-type="simple"]').click()
+  const keptHex = (await session()).hex
+  await tab.locator('[data-plan-type="blueprint"]').click()
+  await pick.click()
+  await clickPlan(.7, .75)
+  const onRoom = await hint.getAttribute('data-pick-hint') === 'background' && await tab.evaluate(() => Object.values(window.__homescape.floorPlan().sessions)[0].selectedRoom) === null
+  await tab.locator('[data-wall-color="auto"]').click()
+  const cleared = (await session()).hex === '' && await hint.count() === 0 && await tab.locator('[data-outdated="settings"]').isVisible()
+  await tab.locator('[data-detect]').click()
+  await tab.waitForFunction(() => Object.values(window.__homescape.floorPlan().sessions)[0].rooms.length === 3)
+  report(withColor === 2 && keptHex === '#9aa0a6' && onRoom && cleared && !problems.length, `the picked color is used, stays with another type, and Automatic clears it (${withColor} rooms) ${problems.join('; ')}`)
+  await colorContext.close()
 }
 
 // Paste, drop, the sample plan, mirroring and redo, from start to end

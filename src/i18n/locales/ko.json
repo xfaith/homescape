@@ -2225,5 +2225,12 @@
  "Pages {first} to {last} of {count}": "전체 {count}페이지 중 {first}~{last}페이지",
  "{name}, page {page}": "{name}, {page}페이지",
  "Opening the file…": "파일을 여는 중…",
- "PNG, JPEG or WebP image, PDF, or a saved project file": "PNG, JPEG 또는 WebP 이미지, PDF 또는 저장된 프로젝트 파일"
+ "PNG, JPEG or WebP image, PDF, or a saved project file": "PNG, JPEG 또는 WebP 이미지, PDF 또는 저장된 프로젝트 파일",
+ "In an apartment above the street, patios are generated as terraces with a railing.": "도로보다 높은 층의 아파트에서는 파티오가 난간이 있는 테라스로 만들어집니다.",
+ "In an apartment, gardens and lawns are drawn on the street below. For a space on this floor, choose patio or balcony.": "아파트에서는 정원과 잔디밭이 아래 도로 높이에 표시됩니다. 이 층에 있는 공간이라면 파티오나 발코니를 선택하세요.",
+ "Pick wall color from the plan": "평면도에서 벽 색상 선택",
+ "Click a wall to use its color.": "벽을 클릭하면 그 색상을 사용합니다.",
+ "That is the background color. Click inside a wall.": "배경 색상입니다. 벽 안쪽을 클릭하세요.",
+ "Using the color picked from the plan": "평면도에서 선택한 색상 사용 중",
+ "Helps with gray or colored walls, especially next to darker furniture.": "회색이나 색이 있는 벽에 유용하며, 특히 더 어두운 가구가 옆에 있을 때 도움이 됩니다."
 }

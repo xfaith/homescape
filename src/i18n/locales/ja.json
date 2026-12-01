@@ -2225,5 +2225,12 @@
  "Pages {first} to {last} of {count}": "{count}ページ中{first}～{last}ページ",
  "{name}, page {page}": "{name}、{page}ページ",
  "Opening the file…": "ファイルを開いています…",
- "PNG, JPEG or WebP image, PDF, or a saved project file": "PNG、JPEG、WebP画像、PDF、または保存したプロジェクトファイル"
+ "PNG, JPEG or WebP image, PDF, or a saved project file": "PNG、JPEG、WebP画像、PDF、または保存したプロジェクトファイル",
+ "In an apartment above the street, patios are generated as terraces with a railing.": "道路より上の階にあるマンションでは、パティオは手すり付きのテラスとして作成されます。",
+ "In an apartment, gardens and lawns are drawn on the street below. For a space on this floor, choose patio or balcony.": "マンションでは、庭と芝生は下の道路の高さに表示されます。この階のスペースには、パティオかバルコニーを選んでください。",
+ "Pick wall color from the plan": "間取り図から壁の色を選ぶ",
+ "Click a wall to use its color.": "壁をクリックすると、その色を使います。",
+ "That is the background color. Click inside a wall.": "これは背景の色です。壁の内側をクリックしてください。",
+ "Using the color picked from the plan": "間取り図から選んだ色を使用中",
+ "Helps with gray or colored walls, especially next to darker furniture.": "灰色や色付きの壁に役立ちます。特に、近くに濃い色の家具がある場合に効果的です。"
 }

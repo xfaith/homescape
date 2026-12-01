@@ -26,8 +26,17 @@ export interface RoomAreas {
   owners: ReadonlyMap<string, string>
 }
 
+/** What becomes of an outdoor space. Under a flat above the street, gardens are down on that street. */
+function outdoorHint(space: DetectedSpaceType, aboveStreet: boolean) {
+  if (space === 'balcony') return t('Balconies are generated roofless, with a railing.')
+  if (!aboveStreet) return t('Patio, garden and lawn spaces are generated roofless.')
+  return space === 'patio'
+    ? t('In an apartment above the street, patios are generated as terraces with a railing.')
+    : t('In an apartment, gardens and lawns are drawn on the street below. For a space on this floor, choose patio or balcony.')
+}
+
 /** Name, type, area, merge and exclude for one detected room: on the plan next to the room, and in the side panel */
-export function RoomActions({ room, areas, canMerge, merging, changes }: { room: DetectedRoom; areas: RoomAreas; canMerge: boolean; merging: boolean; changes: RoomChanges }) {
+export function RoomActions({ room, aboveStreet, areas, canMerge, merging, changes }: { room: DetectedRoom; aboveStreet: boolean; areas: RoomAreas; canMerge: boolean; merging: boolean; changes: RoomChanges }) {
   const id = useId()
   const space = spaceOf(room)
   const rename = (value: string) => {
@@ -47,7 +56,7 @@ export function RoomActions({ room, areas, canMerge, merging, changes }: { room:
       <select aria-label={t('Type')} value={space} onChange={event => changes.setType(room.id, event.target.value as DetectedSpaceType)} className="min-h-9 w-full min-w-0 rounded-lg border border-line bg-surface px-2">
         {SPACE_TYPES.map(type => <option key={type} value={type}>{t(SPACE_LABEL[type])}</option>)}
       </select>
-      {isOutdoorSpace(space) && <p className="text-ink-3">{space === 'balcony' ? t('Balconies are generated roofless, with a railing.') : t('Patio, garden and lawn spaces are generated roofless.')}</p>}
+      {isOutdoorSpace(space) && <p data-space-hint className="text-ink-3">{outdoorHint(space, aboveStreet)}</p>}
       {areas.areas.length > 0 && <div className="grid min-w-0 gap-1">
         <label htmlFor={`${id}-area`} className="text-ink-3">{t('Home Assistant area')}</label>
         <select id={`${id}-area`} aria-describedby={areas.link?.suggested ? `${id}-hint` : undefined} data-room-area={areas.link?.suggested ? 'suggested' : areas.link ? 'chosen' : 'none'} value={areas.link?.areaId ?? ''} onChange={event => changes.setArea(room.id, event.target.value || null)} className="min-h-9 w-full min-w-0 rounded-lg border border-line bg-surface px-2">

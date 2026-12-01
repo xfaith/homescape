@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { t } from '@/i18n'
 import { useHa } from '@/ha/store'
 import type { HaArea } from '@/ha/types'
+import { streetFloors } from '@/model/apartment'
 import { linkAreas } from '@/model/floorPlanAreas'
 import { rankDetections } from '@/model/floorPlanAuto'
 import { DETECTION_PRESETS, finishDetection, mergeDetectedRooms, type BoundaryEdit, type DetectedRoom, type DetectionOptions, type DetectionPreset, type DetectionResult } from '@/model/floorPlanDetection'
@@ -10,9 +11,11 @@ import { detectRooms, isAbort } from '@/model/floorPlanDetector'
 import type { Point2 } from '@/model/floorPlanCoordinates'
 import { createFloorPlanEditorSession, useFloorPlanEditor, type FloorPlanEditorSession } from '@/model/floorPlanEditor'
 import { closingEdit, explainArea, type AreaAnswer, type PlanGap } from '@/model/floorPlanGaps'
-import { redone, remembered, reviewTasks, undone, withDetection, type PlanArea, type ReviewTask } from '@/model/floorPlanGuide'
+import { imageOptions, redone, remembered, reviewTasks, undone, withDetection, type PlanArea, type ReviewTask } from '@/model/floorPlanGuide'
 import { buildFloorPlanImport, countOpeningCandidates, readOpeningMask, type FloorPlanImport, type OpeningCandidateCounts } from '@/model/floorPlanImport'
+import { imageBackground } from '@/model/floorPlanPolarity'
 import { updateGeneratedDoor, validateFloorPlanImport } from '@/model/floorPlanReview'
+import { colorDistance, hexToRgb, MIN_CONTRAST, pickWallColor } from '@/model/floorPlanWallColor'
 import { activeLevel, useLayout } from '@/model/layoutStore'
 import { useReferencePlan, type ReferencePlan } from '@/model/referencePlan'
 import { errorText } from '@/model/userError'
@@ -57,12 +60,15 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
   const save = useCallback((patch: Partial<FloorPlanEditorSession>) => useFloorPlanEditor.getState().save(sessionKey, patch), [sessionKey])
   const level = useLayout(activeLevel)
   const levels = useLayout(s => s.layout?.levels)
+  const aboveStreet = useLayout(s => streetFloors(s.layout, activeLevel(s)) > 0)
   const areas = useHa(s => s.registry?.areas) ?? NO_AREAS
   const live = useHa(s => s.source?.kind === 'live')
   const { rooms, wallMask, selectedRoom, includeDoors, includeWindows, narrowOpenings, adaptiveDoorWidths, cleanGeometry, strictOpenings } = session
 
   const [detecting, setDetecting] = useState(false)
   const [detectError, setDetectError] = useState('')
+  /** The next click on the plan picks the wall color; 'background' after a click beside the walls */
+  const [picking, setPicking] = useState<'off' | 'on' | 'background'>('off')
   const [merging, setMerging] = useState<number | null>(null)
   const [focus, setFocus] = useState<{ area: PlanArea; plain?: boolean } | null>(null)
   /** The place the user asked about, on the image it was clicked on */
@@ -86,7 +92,7 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
   const counts = candidates?.mask === wallMask ? candidates.counts : null
   // Choices are only offered for the image, scale and painted corrections they were made from
   const shownChoices = choices && !detecting && session.autoType && choices.plan.revision === plan.revision && choices.plan.width === plan.width && choices.plan.aspect === plan.aspect
-    && choices.results[0].options.wallColor === session.options.wallColor && (choices.fresh || choices.edits === session.edits) ? choices : null
+    && choices.results[0].options.wallColor === session.options.wallColor && choices.results[0].options.wallHex === session.options.wallHex && (choices.fresh || choices.edits === session.edits) ? choices : null
   const candidate = plan.step === 'detect' ? shownChoices?.results[shownIndex]?.result : undefined
   const selectedDoor = preview?.items.find(item => item.id === selectedItemId && item.kind === 'door') ?? null
   const issues = preview ? validateFloorPlanImport(preview) : []
@@ -121,7 +127,7 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
     // never be generated.
     // oxlint-disable-next-line react/set-state-in-effect
     setPreview(null); setPreviewOpen(false); setSelectedItemId(null); setImportError(''); setImportBusy(false)
-  }, [rooms, wallMask, plan.image, plan.width, plan.aspect, plan.x, plan.z, plan.rotation, level?.id, includeDoors, includeWindows, narrowOpenings, adaptiveDoorWidths, cleanGeometry, strictOpenings])
+  }, [rooms, wallMask, plan.image, plan.width, plan.aspect, plan.x, plan.z, plan.rotation, level?.id, aboveStreet, includeDoors, includeWindows, narrowOpenings, adaptiveDoorWidths, cleanGeometry, strictOpenings])
 
   useEffect(() => {
     if (!wallMask) return
@@ -160,6 +166,7 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
    */
   async function run(settings: DetectionOptions[], edits: BoundaryEdit[], measure = false) {
     if (running.current) return null
+    setPicking('off')
     const job = new AbortController()
     running.current = job
     setDetecting(true); setDetectError('')
@@ -207,9 +214,9 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
   /** Tries every plan type and lets the user choose between the results that differ */
   async function compareTypes({ edits, fresh }: { edits: BoundaryEdit[]; fresh: boolean }) {
     setChoices(null)
-    const { wallColor } = current().options
+    const forImage = imageOptions(current().options)
     const presets = Object.keys(DETECTION_PRESETS) as DetectionPreset[]
-    const settings = presets.map(preset => ({ ...DETECTION_PRESETS[preset], ...(wallColor && { wallColor }) }))
+    const settings = presets.map(preset => ({ ...DETECTION_PRESETS[preset], ...forImage }))
     const jobs = await run(settings, edits, true)
     if (!jobs) return
     const ranked = rankDetections(jobs.flatMap(({ result, measures }, index) => measures ? [{ preset: presets[index], result, measures }] : []))
@@ -226,6 +233,17 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
   }
 
   const cancel = () => running.current?.abort()
+
+  function pickWall(point: Point2) {
+    const wallHex = pickWallColor(plan.image, point)
+    if (!wallHex) return
+    // With the color of the background, everything would be a wall
+    if (colorDistance(hexToRgb(wallHex), imageBackground(plan.image).color) < MIN_CONTRAST) return setPicking('background')
+    setPicking('off')
+    // Only changes the settings, like the other ones. Light or dark no longer matters: it would only say which to look for.
+    const { wallColor: _previous, ...rest } = current().options
+    save({ options: { ...rest, wallHex } })
+  }
 
   function applyBoundary(edit: BoundaryEdit) {
     const { activeOptions, edits, options } = current()
@@ -321,7 +339,7 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
     try {
       const mask = await readOpeningMask(wallMask)
       if (revision !== importRevision.current) return
-      setPreview(buildFloorPlanImport(plan, rooms, mask, { doors: includeDoors, windows: includeWindows, narrowOpenings, adaptiveDoorWidths, cleanGeometry, strictOpenings }))
+      setPreview(buildFloorPlanImport(plan, rooms, mask, { doors: includeDoors, windows: includeWindows, narrowOpenings, adaptiveDoorWidths, cleanGeometry, strictOpenings, aboveStreet }))
       setSelectedItemId(null)
       setPreviewOpen(true)
       openStep(sessionKey, 'review')
@@ -376,7 +394,7 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
     onShowGap={showGap} onCloseGap={closeGap} onRestore={restoreExcluded} onClose={() => setAsked(null)} />
   const answer = shownAnswer?.answer
 
-  const actions = chosen && <RoomActions room={chosen} areas={{ areas, link: links.get(chosen.id), owners }} canMerge={(rooms?.length ?? 0) > 1} merging={merging === chosen.id} changes={changes} />
+  const actions = chosen && <RoomActions room={chosen} aboveStreet={aboveStreet} areas={{ areas, link: links.get(chosen.id), owners }} canMerge={(rooms?.length ?? 0) > 1} merging={merging === chosen.id} changes={changes} />
 
   return (
     <>
@@ -395,6 +413,9 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
         canRedo={session.future.length > 0}
         busy={detecting}
         focus={focus}
+        picking={plan.step === 'detect' ? picking : 'off'}
+        onPick={pickWall}
+        onPickCancel={() => setPicking('off')}
         asked={shownAnswer && answer ? { point: shownAnswer.asked.point, path: 'path' in answer ? answer.path : '', gaps: answer.kind === 'open' ? answer.gaps : [], card: answerCard('plan') } : null}
         actions={candidate ? null : actions}
         onTool={tool => save({ tool, ...(tool === 'select' ? {} : { showWalls: true }) })}
@@ -430,6 +451,11 @@ export function FloorPlanDetection({ sessionKey, plan, image }: Props) {
           onChoose={choose}
           onClose={() => { setChoices(null); save({ autoType: false }) }}
         />}
+        picking={picking !== 'off'}
+        onPicking={start => {
+          setPicking(start ? 'on' : 'off')
+          if (start) openStep(sessionKey, 'detect')
+        }}
         onChange={save}
         onDetect={fresh => {
           openStep(sessionKey, 'detect')

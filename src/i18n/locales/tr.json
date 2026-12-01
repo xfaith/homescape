@@ -2225,5 +2225,12 @@
  "Pages {first} to {last} of {count}": "{count} sayfadan {first} ile {last} arası",
  "{name}, page {page}": "{name}, sayfa {page}",
  "Opening the file…": "Dosya açılıyor…",
- "PNG, JPEG or WebP image, PDF, or a saved project file": "PNG, JPEG veya WebP görseli, PDF ya da kaydedilmiş proje dosyası"
+ "PNG, JPEG or WebP image, PDF, or a saved project file": "PNG, JPEG veya WebP görseli, PDF ya da kaydedilmiş proje dosyası",
+ "In an apartment above the street, patios are generated as terraces with a railing.": "Sokak seviyesinin üstündeki bir dairede verandalar korkuluklu teras olarak oluşturulur.",
+ "In an apartment, gardens and lawns are drawn on the street below. For a space on this floor, choose patio or balcony.": "Dairelerde bahçeler ve çimenler aşağıda, sokak seviyesinde çizilir. Bu kattaki bir alan için veranda veya balkon seç.",
+ "Pick wall color from the plan": "Duvar rengini plandan seç",
+ "Click a wall to use its color.": "Rengini kullanmak için bir duvara tıkla.",
+ "That is the background color. Click inside a wall.": "Bu, arka plan rengi. Bir duvarın içine tıkla.",
+ "Using the color picked from the plan": "Plandan seçilen renk kullanılıyor",
+ "Helps with gray or colored walls, especially next to darker furniture.": "Gri veya renkli duvarlarda, özellikle yanlarında daha koyu mobilyalar varsa işe yarar."
 }

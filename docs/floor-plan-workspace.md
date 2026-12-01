@@ -96,6 +96,18 @@ Still weak: 3D renders in perspective, where walls have a visible side and furni
 
 Measure on real plans before changing a limit, rooms and the generated plan both: many openings that look wrong in the mask are refused by the placement rules anyway.
 
+## Doors by their symbol
+
+The scanner closes a gap between two long walls when it is narrow enough. That misses wide doors, and doors beside a corner where only a short piece of wall is left; then two rooms become one. `floorPlanDoors.ts > closeDoors` runs before the other cleanup steps and looks for the symbol of a door at every gap:
+
+- A quarter circle around one end of the gap with a radius of about its width, and the open leaf (or two leaves that meet in the middle). Lines count when they are darker than what is around them, so pale lines count too, whatever the thresholds of the plan type are.
+- The same arc a bit smaller or larger must be clearly emptier: a wooden floor or hatching has lines everywhere.
+- Both ends must lead to a wall, at once or after one short piece as dark and as thick as a wall. Furniture and text have round shapes too, but stand apart from walls.
+
+Only then is the gap closed, and the pieces at its ends are joined to the walls, also next to doors that the scanner found. Never join such pieces without a symbol: furniture near a wall would split rooms. A place the user erased stays open.
+
+A region that is too small for a room but has such a door is a closet (`PixelDetection.closets`). It does not count as noise when results are ranked.
+
 ## Why a place is no room
 
 With the Select tool, a click on a place that is no room explains why (`explainArea` in `floorPlanGaps.ts`, `FloorPlanAreaAnswer.tsx`). It reads the mask of the last detection, whose colored pixels are exactly the detector's barriers, so nothing is detected again and nothing changes. Answers: the user left the room out (it can be brought back), it is marked as a wall or opening, it is closed but too small, narrow or irregular (`roomProblem`, the same rule as the detector's), it is open at the marked gaps, or it is outside.
@@ -112,15 +124,33 @@ Measured on the 13 real plans: among the marked rooms that the first choice miss
 
 The page stays usable meanwhile, so a result is only used when the image (`id`, `revision`) and the scale are still those it was made from. Otherwise it is dropped and the panel says so. Room edits made meanwhile are kept, since they are carried over when the result arrives. Undo and painting wait for the detection.
 
+## Test plans and the bench
+
+`npm run bench:floor-plan` measures detection on plans with known answers (dev server running). It scores the first choice of the automatic plan type, as the user gets it: rooms, doors and windows of the generated plan. `tools/floor-plan-bench.mjs` lists its options, such as `--save`, `--compare` and `--sheets`.
+
+`tools/floor-plan-set.mjs` draws the plans at random from a seed: layouts, wall styles, door and window symbols, furniture, texts and noise. A seed always gives exactly the same plan (whole-number random generator, drawn by the processor), which a check makes sure of. Changing the generator changes every plan, so results from before and after cannot be compared. They are drawn by Homescape, so they can be shared, unlike most plans found online.
+
+- **Tuning group** (the default): use it to find out what goes wrong and to choose values.
+- **Test group** (`--set test`): only to confirm a finished change. Its images and single plans are never shown. Do not choose values by its score.
+- **Your own plans** (`--plans <folder>`): images with their answers marked by hand. Keep plans that belong to others out of the repository.
+
+Drawn plans are tidier than real ones. A change must also not make real plans worse: the first version of the door symbols was much better on drawn plans and worse on real ones, where furniture looked like doors.
+
+Known gap: walls drawn as two thin lines without a filling are not found at all.
+
 ## Wall color
 
 The detector looks for dark walls. `analyzeBackground` recognizes light lines on a dark background: one flat dark color over at least 40% of the image, with clearly lighter lines. A dark floor in a photo has many shades and a plan with dark walls has a light background, so neither counts. `darkOnLight` then turns such an image into dark lines on white, so every setting means the same for both. `DetectionOptions.wallColor` overrides this. It describes the image, so it stays when the plan type changes.
+
+The user can also pick the color of the walls on the plan (`wallHex`, `floorPlanWallColor.ts`). It then decides alone what is a wall, so gray or colored walls are told apart from darker furniture. Windows and door symbols are thin lines, often in another color, and are still found by brightness. The distance that still counts depends on the contrast to the background and on the Walls slider, and is larger for hatched walls, whose thin lines look paler. A color too close to the background is refused, since everything would be a wall. The color belongs to the image: it stays when the plan type changes (`imageOptions`), and Automatic, Dark walls or Light walls clears it.
 
 ## Automatic plan type
 
 New plans start with it (`autoType`). Every type is tried on the full image with the painted corrections. `measureDetection` measures each result in the worker and `rankDetections` offers up to three that really differ (`sameResult`). Choosing one takes over exactly what was shown, with its settings. The choices replace the settings, and the large surface shows the one that is pointed at, read-only. They are only offered for the image, scale, wall color and painted corrections they were made from.
 
 The score looks at how complete the outline is, how much of it is rooms and walls, whether the walls are connected, how rectangular the rooms are, how many regions are tiny and how many rooms have a door. A region that goes around all others is the frame of the page; a large room of an open plan is not. Results that score below 70% of the best one are not offered. More than four rooms earn nothing extra, because noise makes the most rooms. Types that agree get a small bonus that only decides between similar scores. No score can know which result is right, so the user always chooses. `tools/floor-plan-samples.mjs` draws 18 plans with known rooms (9 styles) to check all this. They are drawings: add real scans when some can be shared, and compare the ranking again before changing a weight.
+
+A result also loses when parts of its walls are thicker than walls can be (`blocks`, 0.5 m in both directions): there, wardrobes or counters were taken for walls.
 
 ## Detecting again
 
@@ -219,7 +249,7 @@ The inspector reports raw door, window and manual wall-opening component counts 
 
 Detected regions can be classified in Room actions as room, garage, balcony, patio, garden or lawn. Until the user chooses a type (or an outdoor boundary sets one), it follows the room's name (`spaceOf`): garage and outdoor names in the app's languages (garden, jardín, bahçe, balcony, terraza, rasen...) are matched on Unicode word edges. The type is not stored with the name, so renaming a room changes it again. Always use `spaceOf` and `isOutdoorSpace`, never `spaceType` alone.
 
-Indoor rooms get the floor the automatic plan would give a room of that name (`generate.ts > indoorFloor`: tile in a kitchen or bathroom, carpet in a bedroom). A garage gets a concrete floor and the native type `garage`; a balcony gets a deck and the native type `balcony`, with a railing. Patio uses paving; garden and lawn use grass. These three generate using Homescape's native open `garden` room type, so they have no walls or roof while an adjacent indoor room retains its exterior wall.
+Indoor rooms get the floor the automatic plan would give a room of that name (`generate.ts > indoorFloor`: tile in a kitchen or bathroom, carpet in a bedroom). A garage gets a concrete floor and the native type `garage`; a balcony gets a deck and the native type `balcony`, with a railing. In a flat above the street, native rooms of type `garden` are drawn down on that street (`apartment.ts > dropFloors`). A patio is therefore generated as a `terrace` there (`aboveStreet`), while a garden or lawn belongs to the street; Review says so. Changing the building floor clears the preview. Patio uses paving; garden and lawn use grass. These three generate using Homescape's native open `garden` room type, so they have no walls or roof while an adjacent indoor room retains its exterior wall.
 
 ## Home Assistant areas
 

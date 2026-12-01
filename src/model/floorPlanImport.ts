@@ -21,7 +21,7 @@ export interface FloorPlanImport {
   unresolvedVirtualBoundary?: boolean
   openingDiagnostics?: OpeningDiagnostic[]
 }
-export interface OpeningOptions { doors: boolean; windows: boolean; narrowOpenings?: boolean; adaptiveDoorWidths?: boolean; cleanGeometry?: boolean; strictOpenings?: boolean }
+export interface OpeningOptions { doors: boolean; windows: boolean; narrowOpenings?: boolean; adaptiveDoorWidths?: boolean; cleanGeometry?: boolean; strictOpenings?: boolean; aboveStreet?: boolean }
 export type OpeningDiagnosticReason = 'accepted' | 'invalid-shape' | 'strict-filter' | 'no-wall' | 'overlap' | 'blocked'
 export interface OpeningDiagnostic {
   kind: 'door' | 'window' | 'wall-opening'
@@ -129,13 +129,16 @@ const MAX_INWARD = 0.1
 /** Cells per side: enough for 10 cm cells in an image of the largest allowed width */
 const MAX_CELLS = 1000
 
-/** Type and floor of a generated room. A patio lies on the ground: a terrace would get a railing. */
-function roomLook(space: DetectedSpaceType, name = ''): Pick<Room, 'type' | 'floor'> {
+/**
+ * Type and floor of a generated room. A patio lies on the ground: a terrace would get a railing. In a flat above the
+ * street, rooms of type 'garden' are drawn down on the street (apartment.ts > dropFloors), so there it is a terrace.
+ */
+function roomLook(space: DetectedSpaceType, name = '', aboveStreet = false): Pick<Room, 'type' | 'floor'> {
   switch (space) {
     case 'indoor': return { floor: indoorFloor(name) }
     case 'garage': return { type: 'garage', floor: 'concrete' }
     case 'balcony': return { type: 'balcony', floor: 'deck' }
-    case 'patio': return { type: 'garden', floor: 'paving' }
+    case 'patio': return { type: aboveStreet ? 'terrace' : 'garden', floor: 'paving' }
     case 'garden':
     case 'lawn': return { type: 'garden', floor: 'grass' }
   }
@@ -315,7 +318,7 @@ export function buildFloorPlanImport(plan: ReferencePlan, detected: DetectedRoom
     const sorted=parts[i].sort((a,b)=>b.w*b.d-a.w*a.d), [main,...extra]=sorted
     if(!main) return []
     const space = spaces[i]
-    return [{...main,id:uid('room'),name:r.name||t('Room {n}', { n: r.id }),...roomLook(space,r.name),...(extra.length?{parts:extra}:{})}]
+    return [{...main,id:uid('room'),name:r.name||t('Room {n}', { n: r.id }),...roomLook(space,r.name,enabled.aboveStreet),...(extra.length?{parts:extra}:{})}]
   })
   if(rooms.length!==detected.length) throw new UserError(t('Some detected rooms are too small to convert at this resolution.'))
   // Virtual strokes split the detection flood fill, but native Room.open is

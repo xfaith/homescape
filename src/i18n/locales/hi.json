@@ -2225,5 +2225,12 @@
  "Pages {first} to {last} of {count}": "{count} में से पेज {first} से {last}",
  "{name}, page {page}": "{name}, पेज {page}",
  "Opening the file…": "फ़ाइल खुल रही है…",
- "PNG, JPEG or WebP image, PDF, or a saved project file": "PNG, JPEG या WebP इमेज, PDF या सेव की गई प्रोजेक्ट फ़ाइल"
+ "PNG, JPEG or WebP image, PDF, or a saved project file": "PNG, JPEG या WebP इमेज, PDF या सेव की गई प्रोजेक्ट फ़ाइल",
+ "In an apartment above the street, patios are generated as terraces with a railing.": "सड़क से ऊपर के अपार्टमेंट में आंगन रेलिंग वाले टैरेस के रूप में बनाए जाते हैं।",
+ "In an apartment, gardens and lawns are drawn on the street below. For a space on this floor, choose patio or balcony.": "अपार्टमेंट में बगीचे और लॉन नीचे सड़क के स्तर पर दिखाए जाते हैं। इस मंज़िल पर जगह के लिए आंगन या बालकनी चुनें।",
+ "Pick wall color from the plan": "प्लान से दीवार का रंग चुनें",
+ "Click a wall to use its color.": "किसी दीवार का रंग इस्तेमाल करने के लिए उस पर क्लिक करें।",
+ "That is the background color. Click inside a wall.": "यह बैकग्राउंड का रंग है। दीवार के अंदर क्लिक करें।",
+ "Using the color picked from the plan": "प्लान से चुना गया रंग इस्तेमाल हो रहा है",
+ "Helps with gray or colored walls, especially next to darker furniture.": "ग्रे या रंगीन दीवारों में मदद करता है, खासकर जब पास में गहरे रंग का फ़र्नीचर हो।"
 }

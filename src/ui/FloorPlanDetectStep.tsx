@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
-import { Sparkles } from 'lucide-react'
+import { Pipette, Sparkles } from 'lucide-react'
 import { msg, t, tn } from '@/i18n'
 import { DETECTION_PRESETS, type DetectionOptions, type DetectionPreset } from '@/model/floorPlanDetection'
 import type { FloorPlanEditorSession } from '@/model/floorPlanEditor'
-import { outdatedReasons, sameOptions, tuneFurniture, tuneGaps, tuneWalls, TUNING_STEPS, tuningOf, type OutdatedReason } from '@/model/floorPlanGuide'
+import { imageOptions, outdatedReasons, sameOptions, tuneFurniture, tuneGaps, tuneWalls, TUNING_STEPS, tuningOf, type OutdatedReason } from '@/model/floorPlanGuide'
 import type { OpeningCandidateCounts } from '@/model/floorPlanImport'
 import { imageBackground } from '@/model/floorPlanPolarity'
 import type { ReferencePlan } from '@/model/referencePlan'
@@ -48,13 +48,16 @@ interface Props {
   error: string
   /** Results to choose between, instead of the settings */
   choices: ReactNode
+  /** The next click on the plan picks the wall color */
+  picking: boolean
+  onPicking: (picking: boolean) => void
   onChange: (patch: Partial<FloorPlanEditorSession>) => void
   onDetect: (fresh: boolean) => void
   onCancel: () => void
   onReview: () => void
 }
 
-export function FloorPlanDetectStep({ plan, session, counts, busy, error, choices, onChange, onDetect, onCancel, onReview }: Props) {
+export function FloorPlanDetectStep({ plan, session, counts, busy, error, choices, picking, onPicking, onChange, onDetect, onCancel, onReview }: Props) {
   const { preset, autoType, options, rooms, edits, excluded, skipped, lost, roomEdits } = session
   const tuning = tuningOf(preset, options)
   const outdated = outdatedReasons(plan, session)
@@ -62,9 +65,8 @@ export function FloorPlanDetectStep({ plan, session, counts, busy, error, choice
   const setOptions = (next: DetectionOptions) => onChange({ options: next })
   const ready = Boolean(rooms?.length && session.wallMask)
   const lightWalls = imageBackground(plan.image).dark
-  const { wallColor } = options
-  // The wall color describes the image, not the plan type: it stays when the type changes
-  const presetOptions = (value: DetectionPreset): DetectionOptions => ({ ...DETECTION_PRESETS[value], ...(wallColor && { wallColor }) })
+  const { wallColor, wallHex } = options
+  const presetOptions = (value: DetectionPreset): DetectionOptions => ({ ...DETECTION_PRESETS[value], ...imageOptions(options) })
 
   // The question comes first and alone; the settings are back after the answer
   if (choices) return <div data-step-panel="detect">{choices}</div>
@@ -95,17 +97,24 @@ export function FloorPlanDetectStep({ plan, session, counts, busy, error, choice
         <span className="font-semibold text-ink-2">{t('Wall color')}</span>
         <div role="group" aria-label={t('Wall color')} className="flex gap-1 rounded-lg border border-line bg-surface p-1">
           {([undefined, 'dark', 'light'] as const).map(value => (
-            <button key={value ?? 'auto'} type="button" data-wall-color={value ?? 'auto'} aria-pressed={wallColor === value}
+            <button key={value ?? 'auto'} type="button" data-wall-color={value ?? 'auto'} aria-pressed={!wallHex && wallColor === value}
               onClick={() => {
-                const { wallColor: _previous, ...rest } = options
+                onPicking(false)
+                const { wallColor: _previous, wallHex: _picked, ...rest } = options
                 setOptions(value ? { ...rest, wallColor: value } : rest)
               }}
-              className={`min-h-9 min-w-0 flex-1 truncate rounded px-1 ${wallColor === value ? 'bg-brand text-white' : 'text-ink-2'}`}>
+              className={`min-h-9 min-w-0 flex-1 truncate rounded px-1 ${!wallHex && wallColor === value ? 'bg-brand text-white' : 'text-ink-2'}`}>
               {value === 'dark' ? t('Dark walls') : value === 'light' ? t('Light walls') : t('Automatic')}
             </button>
           ))}
         </div>
-        {!wallColor && <span data-wall-color-found={lightWalls ? 'light' : 'dark'} className="text-[11px] text-ink-3">{lightWalls ? t('Found: light walls on a dark background') : t('Found: dark walls on a light background')}</span>}
+        <button type="button" data-wall-pick={wallHex ?? ''} aria-pressed={picking} disabled={busy} onClick={() => onPicking(!picking)}
+          className={`flex min-h-9 min-w-0 items-center gap-2 rounded-lg border px-2 text-left disabled:opacity-40 ${picking || wallHex ? 'border-brand bg-brand-50 text-brand' : 'border-line text-ink-2'}`}>
+          {wallHex && !picking ? <i aria-hidden="true" className="size-5 shrink-0 rounded border border-line" style={{ background: wallHex }} /> : <Pipette size={15} className="shrink-0" />}
+          <span className="min-w-0">{picking ? t('Click a wall to use its color.') : wallHex ? t('Using the color picked from the plan') : t('Pick wall color from the plan')}</span>
+        </button>
+        {!wallHex && <span className="text-[11px] text-ink-3">{t('Helps with gray or colored walls, especially next to darker furniture.')}</span>}
+        {!wallColor && !wallHex && <span data-wall-color-found={lightWalls ? 'light' : 'dark'} className="text-[11px] text-ink-3">{lightWalls ? t('Found: light walls on a dark background') : t('Found: dark walls on a light background')}</span>}
       </div>
 
       {/* These are steps around a plan type, so there is nothing to adjust before one is chosen */}

@@ -2225,5 +2225,12 @@
  "Pages {first} to {last} of {count}": "第 {first} 到 {last} 页,共 {count} 页",
  "{name}, page {page}": "{name},第 {page} 页",
  "Opening the file…": "正在打开文件…",
- "PNG, JPEG or WebP image, PDF, or a saved project file": "PNG、JPEG 或 WebP 图片、PDF 或已保存的项目文件"
+ "PNG, JPEG or WebP image, PDF, or a saved project file": "PNG、JPEG 或 WebP 图片、PDF 或已保存的项目文件",
+ "In an apartment above the street, patios are generated as terraces with a railing.": "在高于街道的公寓中,露台会带有栏杆。",
+ "In an apartment, gardens and lawns are drawn on the street below. For a space on this floor, choose patio or balcony.": "在公寓中,花园和草坪会绘制在下方的街道层。如果空间在本层,请选择露台或阳台。",
+ "Pick wall color from the plan": "从平面图中选取墙体颜色",
+ "Click a wall to use its color.": "点击一面墙以使用其颜色。",
+ "That is the background color. Click inside a wall.": "这是背景颜色。请点击墙体内部。",
+ "Using the color picked from the plan": "正在使用从平面图中选取的颜色",
+ "Helps with gray or colored walls, especially next to darker furniture.": "适用于灰色或彩色的墙,尤其是旁边有颜色更深的家具时。"
 }

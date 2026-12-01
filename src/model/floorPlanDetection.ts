@@ -1,6 +1,8 @@
 import { absorbLeftovers, closeLeaks, dropDoorsAlongWalls, interiorWindowsToDoors, trimOpenings, type DetectedPixels } from './floorPlanCleanup'
+import { closeDoors } from './floorPlanDoors'
 import { analyzeBackground, darkOnLight } from './floorPlanPolarity'
 import { paintStrokes, STROKE_KIND } from './floorPlanStrokes'
+import { hexToRgb, matchWallColor } from './floorPlanWallColor'
 import type { ReferencePlan } from './referencePlan'
 
 export const SPACE_TYPES = ['indoor', 'garage', 'balcony', 'patio', 'garden', 'lawn'] as const
@@ -116,6 +118,8 @@ export interface DetectionOptions {
   hatchNoiseFilter?: boolean
   /** Whether walls are darker or lighter than the background; found from the image when not set */
   wallColor?: 'dark' | 'light'
+  /** Color of the walls picked in the image (#rrggbb): decides what is a wall, whatever its brightness */
+  wallHex?: string
 }
 
 export const DEFAULT_DETECTION_OPTIONS: DetectionOptions = {
@@ -270,6 +274,11 @@ export function roomProblem(area: number, width: number, depth: number, fill: nu
   return fill < 0.45 ? 'irregular' : null
 }
 
+/** A door takes at least this much of a closet's outline (m) */
+const CLOSET_DOOR = 0.4
+/** Thinnest piece of wall beside a door (m) */
+const BODY = 0.05
+
 /** Detection works on at most this many pixels per side */
 export const MAX_DETECTION_SIDE = 1024
 
@@ -288,6 +297,8 @@ export interface PixelDetection extends Pick<DetectionInput, 'width' | 'height' 
   /** Colors of the wall mask, RGBA */
   mask: Uint8ClampedArray<ArrayBuffer>
   skippedAt: { x: number; y: number }[]
+  /** How many of them have a door with a symbol: closets, too small to be rooms but found correctly */
+  closets?: number
 }
 
 /** Pixels of the reference image at detection size, on white; null when there is nothing to detect */
@@ -333,11 +344,13 @@ export function detectPixels(
   edits: readonly BoundaryEdit[] = [],
 ): PixelDetection {
   // Light walls on a dark background become dark walls on white, so every threshold below means the same
-  const background = options.wallColor === 'dark' ? null : analyzeBackground(original)
-  const pixels = background && (options.wallColor === 'light' || background.dark) ? darkOnLight(original, background) : original
+  const background = analyzeBackground(original)
+  const picked = options.wallHex ? matchWallColor(original, hexToRgb(options.wallHex), background.color, options.threshold, options.hatchRadius > 0) : null
+  const pixels = options.wallColor !== 'dark' && (options.wallColor === 'light' || background.dark) ? darkOnLight(original, background) : original
   const total = width * height
 
   const dark = new Uint8Array(total)
+  const brightness = new Float32Array(total)
   const walls = new Uint8Array(total)
   const windowMask = new Uint8Array(total)
   const doorwayMask = new Uint8Array(total)
@@ -375,13 +388,14 @@ const verticalDoorCandidates = new Uint8Array(total)
       pixels[offset] * 0.299 +
       pixels[offset + 1] * 0.587 +
       pixels[offset + 2] * 0.114
+    brightness[i] = gray
 
     const chroma = Math.max(pixels[offset], pixels[offset + 1], pixels[offset + 2]) -
       Math.min(pixels[offset], pixels[offset + 1], pixels[offset + 2])
     const darkBlueFixture = options.neutralWallFilter && pixels[offset] < 110 &&
       pixels[offset + 1] < 125 && pixels[offset + 2] < 160 &&
       pixels[offset + 2] > pixels[offset] + 10
-    if ((gray <= options.threshold && (!options.neutralWallFilter || chroma <= 20)) || darkBlueFixture) {
+    if (picked ? picked[i] : (gray <= options.threshold && (!options.neutralWallFilter || chroma <= 20)) || darkBlueFixture) {
   dark[i] = 1
 }
 
@@ -1069,6 +1083,10 @@ if (options.suppressDetachedObjects) {
     width, height, metersPerPixel, manual, radius,
     barrier: expanded, structural: structuralWalls, windows: windowMask, doorways: doorwayMask, repairs: repairMask,
   }
+  // Drawn as dark as a wall and at least this thick both ways: also wall pieces that are too short to be found alone
+  const bodySize = Math.max(2, Math.round(BODY / metersPerPixel))
+  const body = dark.map((value, i) => (value && horizontalThickness[i] >= bodySize && verticalThickness[i] >= bodySize ? 1 : 0))
+  const provenDoors = closeDoors(guesses, { gray: brightness, body })
   closeLeaks(guesses, windowEvidence, dark, isRoom)
   absorbLeftovers(guesses, isRoom)
   trimOpenings(guesses)
@@ -1082,6 +1100,7 @@ if (options.suppressDetachedObjects) {
 
   const rooms: DetectedRoom[] = []
   const skippedAt: { x: number; y: number }[] = []
+  let closets = 0
 
   for (let start = 0; start < total; start++) {
     if (visited[start] || expanded[start]) continue
@@ -1163,7 +1182,16 @@ if (options.suppressDetachedObjects) {
 
     // Reject tiny spaces and narrow wall cavities.
     if (!isRoom(tail, roomWidth, roomHeight)) {
-      if (area >= 0.3) skippedAt.push({ x: (minX + maxX + 1) / 2 / width, y: (minY + maxY + 1) / 2 / height })
+      if (area >= 0.3) {
+        skippedAt.push({ x: (minX + maxX + 1) / 2 / width, y: (minY + maxY + 1) / 2 / height })
+        const reach = radius + 2
+        let beside = 0
+        for (let i = 0; i < tail; i++) {
+          const x = queue[i] % width, y = Math.floor(queue[i] / width)
+          if ((x >= reach && provenDoors[queue[i] - reach]) || (x < width - reach && provenDoors[queue[i] + reach]) || (y >= reach && provenDoors[queue[i] - reach * width]) || (y < height - reach && provenDoors[queue[i] + reach * width])) beside++
+        }
+        if (beside * metersPerPixel >= CLOSET_DOOR) closets++
+      }
       continue
     }
 
@@ -1339,5 +1367,6 @@ return {
   height,
   widthM,
   skippedAt,
+  closets,
 }
 }

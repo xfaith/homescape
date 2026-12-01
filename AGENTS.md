@@ -23,6 +23,7 @@
 - Use `model/floorPlanCoordinates.ts` for image/world/viewport transforms; do not duplicate those formulas in UI code.
 - Positions of generated walls come from `model/floorPlanLines.ts`, not from the import's grid. Home Assistant areas come from `model/floorPlanAreas.ts`: suggest one only when there is exactly one good answer.
 - Load PDF.js only through a dynamic import of `model/floorPlanPdf.ts`. Never add its viewer, scripting or XFA, and never let it load anything that is not in the file's own list.
+- Measure detection changes with `npm run bench:floor-plan` (docs/floor-plan-workspace.md). Choose values with the tuning group and real plans only; `--set test` only confirms a finished change.
 - Generation must consume the corrected mask and room set, protect non-empty levels, and remain one layout-history operation.
 - Preserve narrow doors, adaptive door widths, fixed exterior windows, virtual boundaries and outdoor-boundary classification when changing imports.
 

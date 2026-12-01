@@ -2225,5 +2225,12 @@
  "Pages {first} to {last} of {count}": "Seiten {first} bis {last} von {count}",
  "{name}, page {page}": "{name}, Seite {page}",
  "Opening the file…": "Datei wird geöffnet…",
- "PNG, JPEG or WebP image, PDF, or a saved project file": "PNG-, JPEG- oder WebP-Bild, PDF oder eine gespeicherte Projektdatei"
+ "PNG, JPEG or WebP image, PDF, or a saved project file": "PNG-, JPEG- oder WebP-Bild, PDF oder eine gespeicherte Projektdatei",
+ "In an apartment above the street, patios are generated as terraces with a railing.": "In einer Wohnung über Straßenhöhe bekommen Terrassen ein Geländer.",
+ "In an apartment, gardens and lawns are drawn on the street below. For a space on this floor, choose patio or balcony.": "Bei einer Wohnung liegen Gärten und Rasenflächen unten auf Straßenhöhe. Wähle für eine Fläche auf diesem Stockwerk Terrasse oder Balkon.",
+ "Pick wall color from the plan": "Wandfarbe im Grundriss auswählen",
+ "Click a wall to use its color.": "Klicke auf eine Wand, um ihre Farbe zu verwenden.",
+ "That is the background color. Click inside a wall.": "Das ist die Hintergrundfarbe. Klicke mitten auf eine Wand.",
+ "Using the color picked from the plan": "Im Grundriss ausgewählte Farbe wird verwendet",
+ "Helps with gray or colored walls, especially next to darker furniture.": "Hilft bei grauen oder farbigen Wänden, vor allem neben dunkleren Möbeln."
 }

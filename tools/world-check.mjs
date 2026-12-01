@@ -199,7 +199,7 @@ let L = await level()
 
 // --- Quick search (⌘K): finds the item, Enter selects it ---
 {
-  await p.keyboard.press('Meta+k')
+  await p.keyboard.press('ControlOrMeta+k')
   await p.waitForSelector('#search-palette')
   await p.fill('#search-palette', 'floor lamp')
   await p.waitForTimeout(150)
@@ -274,7 +274,7 @@ let L = await level()
   const runs0 = (await p.evaluate(() => window.__homescape.homeFlight())).runs
   await p.click('#home-switcher')
   await p.click('#home-add')
-  await p.keyboard.press('Meta+a')
+  await p.keyboard.press('ControlOrMeta+a')
   await p.keyboard.type('Cottage')
   await p.keyboard.press('Enter')
   await flightDone(runs0)

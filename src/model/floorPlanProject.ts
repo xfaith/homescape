@@ -6,6 +6,7 @@ import { GUIDE_STEPS } from './floorPlanGuide'
 import { MIN_CROP, renderImage } from './floorPlanImage'
 import { affine, depthAt, IDENTITY, invert, isIdentity, UNIT_CORNERS, type Corners, type Projection } from './floorPlanProjection'
 import { regionRuns } from './floorPlanRegions'
+import { isHexColor } from './floorPlanWallColor'
 import { uid } from './ids'
 import { UserError } from './userError'
 import { decodeReference, imageHeaderSize, MAX_REFERENCE_WIDTH, MAX_TEXTURE_SIZE, MIN_REFERENCE_WIDTH, workingImage, type ImageAdjustment, type ReferencePlan, type ScaleMeasurement, type ScaleSource } from './referencePlan'
@@ -123,6 +124,7 @@ function readOptions(value: unknown): DetectionOptions {
   for (const [key, [min, max]] of Object.entries(OPTION_RANGES)) options[key as keyof typeof OPTION_RANGES] = number(raw[key], min, max)
   for (const key of OPTION_FLAGS) if (raw[key] !== undefined) options[key] = flag(raw[key])
   if (raw.wallColor !== undefined) options.wallColor = oneOf(raw.wallColor, ['dark', 'light'] as const)
+  if (raw.wallHex !== undefined) options.wallHex = isHexColor(text(raw.wallHex, 7)) ? raw.wallHex as string : fail()
   return options
 }
 
